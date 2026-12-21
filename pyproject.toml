@@ -1,0 +1,47 @@
+﻿[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smart-kitchen"
+version = "0.1.0"
+description = "Akıllı Mutfak — Append-only ledger, fail-closed safety, simulation ve çeşitlilik motoru"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.6",
+    "SQLAlchemy>=2.0",
+    "alembic>=1.13",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "httpx>=0.27",
+    "rapidfuzz>=3.6",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+ocr = [
+    "easyocr>=1.7",
+    "opencv-python>=4.9",
+]
+postgres = [
+    "psycopg[binary]>=3.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
