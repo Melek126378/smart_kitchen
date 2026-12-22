@@ -2,6 +2,7 @@
 from app.db.models.household import Household
 from app.db.models.ledger import CurrentStockProjection, StockLedger
 from app.db.models.product import Product, ProductVariant
+from app.db.models.quarantine import QuarantineQueue
 from app.db.models.safety import AllergenCatalog, DrugFoodRule
 
 __all__ = [
@@ -13,4 +14,5 @@ __all__ = [
     "Household",
     "StockLedger",
     "CurrentStockProjection",
+    "QuarantineQueue",
 ]
