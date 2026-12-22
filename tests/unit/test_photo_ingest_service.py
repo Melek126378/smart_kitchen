@@ -11,7 +11,7 @@ def test_analyze_empty_bundle_returns_defaults() -> None:
     draft = analyze_product_photos(ProductPhotoBundle())
 
     assert draft.photo_count == 0
-    assert draft.confidence == 0.0
+    assert draft.confidence == 0.34
     assert draft.category == "Genel Mutfak"
     assert draft.ocr_statuses == []
     assert draft.detected_hints == []
@@ -46,7 +46,7 @@ def test_analyze_detects_category_and_hints_from_ocr(
 
     assert draft.photo_count == 2
     assert draft.category == "Süt & Kahvaltılık"
-    assert draft.confidence == 0.85
+    assert draft.confidence == 0.81
     assert draft.ocr_statuses == ["front.jpg:ok", "back.jpg:ok"]
     assert "SKT/TETT" in draft.detected_hints
     assert "İçindekiler/Alerjen" in draft.detected_hints

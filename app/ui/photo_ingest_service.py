@@ -103,6 +103,64 @@ def _extract_product_name(merged_ocr: str, fallback_stem: str, category: str) ->
     return "" if category == "Genel Mutfak" else category
 
 
+_QTY_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(kg|gr|g|ml|l|lt|adet)\b",
+    re.IGNORECASE,
+)
+_CODE_P_RE = re.compile(r"\b(P\d{5,10})\b")
+
+
+def _extract_quantity_and_unit(text: str) -> tuple[str, str]:
+    m = _QTY_RE.search(text)
+    if not m:
+        return ("1.0", "adet")
+    val = m.group(1).replace(",", ".")
+    unit_raw = m.group(2).lower()
+    unit_map = {
+        "gr": "g",
+        "g": "g",
+        "kg": "kg",
+        "lt": "l",
+        "l": "l",
+        "ml": "ml",
+        "adet": "adet",
+    }
+    return (val, unit_map.get(unit_raw, "adet"))
+
+
+def _has_word(text: str, words: tuple[str, ...]) -> bool:
+    for w in words:
+        if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.IGNORECASE):
+            return True
+    return False
+
+
+def _detect_category(text: str) -> tuple[str, float]:
+    low = text.lower()
+    # Tatli / Sutlu / Puding onceligi (negatif "domuz yagi icermez" tuzagina karsi)
+    sweet_keys = (
+        "puding", "sütlü", "sutlu", "kakao", "çikolatalı", "cikolatali", "gofret", "bisküvi"
+    )
+    if _has_word(low, sweet_keys):
+        return ("Tatlı & Sütlü", 0.78)
+    dairy_keys = (
+        "süt", "sut", "yoğurt", "yogurt", "peynir", "ayran", "kefir", "tereyağı", "tereyag"
+    )
+    if _has_word(low, dairy_keys):
+        return ("Süt & Kahvaltılık", 0.76)
+    meat_keys = (
+        "tavuk", "kıyma", "kiyma", "dana", "kuzu", "balık", "balik", "sucuk", "salam", "sosis"
+    )
+    if _has_word(low, meat_keys):
+        return ("Et & Protein", 0.76)
+    produce_keys = (
+        "domates", "salatalık", "salatalik", "biber", "patates", "soğan", "sogan", "elma", "muz"
+    )
+    if _has_word(low, produce_keys):
+        return ("Meyve & Sebze", 0.74)
+    return ("Genel Mutfak", 0.45)
+
+
 def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     texts: list[str] = []
     statuses: list[str] = []
@@ -128,24 +186,18 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     merged_ocr = "\n".join(texts).strip()
     first_stem = bundle.photos[0].stem if bundle.photos else ""
     combined_for_guess = f"{merged_ocr}\n{' '.join(name_corpus)}".lower()
-    avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
-
-    dairy_keys = ("sut", "süt", "yogurt", "yoğurt", "peynir", "tereyag")
-    meat_keys = ("tavuk", "et", "kiyma", "kıyma", "balik", "balık")
-    produce_keys = ("domates", "salatalik", "biber", "elma", "muz", "sebze")
-
-    if any(k in combined_for_guess for k in dairy_keys):
-        category = "Süt & Kahvaltılık"
-    elif any(k in combined_for_guess for k in meat_keys):
-        category = "Et & Protein"
-    elif any(k in combined_for_guess for k in produce_keys):
-        category = "Meyve & Sebze"
-    else:
-        category = "Genel Mutfak"
+    category, cat_conf = _detect_category(combined_for_guess)
+    base_ocr = sum(confidences) / len(confidences) if confidences else 0.0
+    avg_conf = min(0.95, 0.55 * base_ocr + 0.45 * cat_conf) if confidences else 0.0
 
     hints: list[str] = []
     expiry_iso = _extract_expiry_iso(merged_ocr)
     lot_code = _extract_lot_code(merged_ocr)
+    if not lot_code:
+        p_match = _CODE_P_RE.search(merged_ocr)
+        if p_match:
+            lot_code = p_match.group(1)
+    qty_hint, unit_hint = _extract_quantity_and_unit(merged_ocr)
     product_name = _extract_product_name(merged_ocr, first_stem, category)
 
     expiry_keys = ("stt", "skt", "son tüketim", "tett", "exp")
@@ -172,11 +224,18 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
         "Not: Otomatik stoğa eklenmedi; kontrol edip Stoğa Ekle'ye basın."
     )
 
+    if expiry_iso and _DATE_SPACED_RE.search(merged_ocr):
+        warnings.append(
+            f"Tarih ({expiry_iso}) dot-matrix baskıdan geldi; GG.AA.YY sırasını kontrol edin."
+        )
+    if unit_hint != "adet":
+        summary_lines.insert(2, f"Algılanan miktar/birim: {qty_hint} {unit_hint}")
+
     return PhotoAnalysisDraft(
         product_name=product_name,
         category=category,
         lot_code=lot_code,
-        quantity_hint="1.0",
+        quantity_hint=qty_hint,
         expiry_iso_hint=expiry_iso,
         confidence=round(avg_conf, 2),
         photo_count=len(bundle.photos),
