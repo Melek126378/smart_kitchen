@@ -1,16 +1,20 @@
 import sys
+from decimal import Decimal
 from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QDateEdit,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -28,6 +32,7 @@ from app.ui.crisis_actions import (
     trigger_spoiled_lot_crisis,
 )
 from app.ui.dashboard_service import DashboardSnapshot, decide_quarantine, load_dashboard_snapshot
+from app.ui.stock_entry_service import add_stock_entry
 
 APP_QSS = """
 QMainWindow, QWidget#RootCanvas {
@@ -353,6 +358,40 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
 
+        form_card = QFrame()
+        form_card.setObjectName("Card")
+        form_lay = QVBoxLayout(form_card)
+        form_lay.addWidget(
+            self._section_label(
+                "Dolaba Yeni Ürün Ekle",
+                "Bilgiler güvenli kayıt defterine (append-only ledger) işlenir.",
+            )
+        )
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.inp_product = QLineEdit()
+        self.inp_product.setPlaceholderText("Ürün adı (ör. Günlük Süt)")
+        self.inp_lot = QLineEdit()
+        self.inp_lot.setPlaceholderText("Parti kodu (ör. L-MILK-10)")
+        self.inp_qty = QDoubleSpinBox()
+        self.inp_qty.setRange(0.1, 9999.0)
+        self.inp_qty.setValue(1.0)
+        self.inp_qty.setDecimals(2)
+        self.inp_exp = QDateEdit()
+        self.inp_exp.setCalendarPopup(True)
+        self.inp_exp.setDate(QDate.currentDate().addDays(7))
+        self.btn_add_stock = QPushButton("Deftere Ekle")
+        self.btn_add_stock.setProperty("tone", "primary")
+        self.btn_add_stock.clicked.connect(self._handle_add_stock)
+
+        row.addWidget(self.inp_product, stretch=2)
+        row.addWidget(self.inp_lot, stretch=2)
+        row.addWidget(self.inp_qty, stretch=1)
+        row.addWidget(self.inp_exp, stretch=1)
+        row.addWidget(self.btn_add_stock)
+        form_lay.addLayout(row)
+        layout.addWidget(form_card)
+
         card = QFrame()
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
@@ -642,6 +681,32 @@ class MainWindow(QMainWindow):
         self.reload_data(outage_hours=6)
         self.lbl_crisis_log.setText(f"[Elektrik Kesintisi] {report.summary}")
         QMessageBox.information(self, "Kesinti Simülasyonu", report.summary)
+
+    def _handle_add_stock(self) -> None:
+        product = self.inp_product.text().strip()
+        lot = self.inp_lot.text().strip()
+        qty = Decimal(str(self.inp_qty.value()))
+        exp_iso = self.inp_exp.date().toString("yyyy-MM-dd")
+        try:
+            ledger_id = add_stock_entry(
+                product_name=product,
+                lot_code=lot,
+                quantity=qty,
+                expires_on_iso=exp_iso,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Kayıt Eklenemedi", str(exc))
+            return
+
+        self.inp_product.clear()
+        self.inp_lot.clear()
+        self.inp_qty.setValue(1.0)
+        self.reload_data()
+        QMessageBox.information(
+            self,
+            "Kaydedildi",
+            f"Ürün ledger'a eklendi (Kayıt #{ledger_id}).",
+        )
 
     def _review_selected(self, decision: Literal["approved", "rejected"]) -> None:
         row = self.tbl_quarantine.currentRow()
