@@ -30,6 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ingest.barcode_adapter import (
+    BarcodeCatalogEntry,
+    extract_barcodes_from_text,
+    save_catalog_entry,
+)
 from app.ui.camera_dialog import CameraCaptureDialog
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
@@ -157,6 +162,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1020, 680)
         self._snapshot: DashboardSnapshot | None = None
         self._product_photos: list[Path] = []
+        self._last_detected_barcode: str = ""
+        self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
 
         root = QWidget(self)
@@ -864,9 +871,12 @@ class MainWindow(QMainWindow):
         if draft.product_name:
             self.inp_product.setText(draft.product_name)
             filled.append("ürün adı")
+        current_lot = self.inp_lot.text().strip().upper()
         if draft.lot_code:
             self.inp_lot.setText(draft.lot_code)
             filled.append("parti kodu")
+        elif current_lot in {"", "NO", "NONE", "N/A", "-"}:
+            self.inp_lot.clear()
         if draft.expiry_iso_hint:
             parsed = QDate.fromString(draft.expiry_iso_hint, "yyyy-MM-dd")
             if parsed.isValid():
@@ -876,12 +886,20 @@ class MainWindow(QMainWindow):
         if filled:
             detail = f"{detail}\nOtomatik doldurulan alanlar: {', '.join(filled)}"
 
+        self._last_detected_category = draft.category or "Genel Mutfak"
+        codes = extract_barcodes_from_text(draft.summary_text)
+        self._last_detected_barcode = codes[0] if codes else ""
         self._refresh_photo_list()
         QMessageBox.information(self, "Fotoğraf Analiz Özeti", detail)
 
     def _handle_add_stock(self) -> None:
         product = self.inp_product.text().strip()
         lot = self.inp_lot.text().strip()
+        if lot.upper() in {"NO", "NONE", "N/A", "-"}:
+            lot = ""
+        if not product:
+            QMessageBox.warning(self, "Eksik Bilgi", "Lütfen ürün adını girin.")
+            return
         qty = Decimal(str(self.inp_qty.value()))
         exp_iso = self.inp_exp.date().toString("yyyy-MM-dd")
         try:
@@ -898,6 +916,17 @@ class MainWindow(QMainWindow):
         self.inp_product.clear()
         self.inp_lot.clear()
         self.inp_qty.setValue(1.0)
+        if self._last_detected_barcode:
+            save_catalog_entry(
+                BarcodeCatalogEntry(
+                    barcode=self._last_detected_barcode,
+                    product_name=product,
+                    category=self._last_detected_category or "Genel Mutfak",
+                    quantity_hint=str(qty),
+                    unit_hint="adet",
+                )
+            )
+            self._last_detected_barcode = ""
         self.reload_data()
         QMessageBox.information(
             self,
