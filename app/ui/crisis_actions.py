@@ -1,6 +1,6 @@
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -75,7 +75,8 @@ def trigger_spoiled_lot_crisis(
             ratio=Decimal("0.5000"),
             relation_type="crisis_inject",
         )
-        idem = build_idempotency_key({"crisis": "spoil", "lot": root_lot_code, "ts": now.date().isoformat()})
+        payload = {"crisis": "spoil", "lot": root_lot_code, "ts": now.date().isoformat()}
+        idem = build_idempotency_key(payload)
         append_ledger_entry(
             db,
             LedgerAppendInput(
