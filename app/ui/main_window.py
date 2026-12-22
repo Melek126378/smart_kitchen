@@ -177,7 +177,9 @@ class MainWindow(QMainWindow):
         text_col.setSpacing(2)
         title = QLabel("Akıllı Mutfak Defteri")
         title.setObjectName("BrandTitle")
-        sub = QLabel("Dolaptakileri takip et, şüpheli fişleri ayıkla ve elektrik kesintisinde neyin bozulacağını gör.")
+        sub = QLabel(
+            "Dolaptakileri takip et, şüpheli fişleri ayıkla ve elektrik kesintisinde neyin bozulacağını gör."
+        )
         sub.setObjectName("BrandSub")
         text_col.addWidget(title)
         text_col.addWidget(sub)
@@ -185,7 +187,8 @@ class MainWindow(QMainWindow):
 
         self.lbl_household = QLabel("Hane: Yükleniyor...")
         self.lbl_household.setStyleSheet(
-            "background:#EAF0EC; color:#2D4737; padding:6px 12px; border-radius:999px; font-weight:600;"
+            "background:#EAF0EC; color:#2D4737; padding:6px 12px; "
+            "border-radius:999px; font-weight:600;"
         )
         self.btn_refresh = QPushButton("Verileri Yenile")
         self.btn_refresh.clicked.connect(self.reload_data)
@@ -200,7 +203,9 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(12, 12, 12, 12)
         row.setSpacing(12)
 
-        self.kpi_stock, self.kpi_stock_sub = self._make_kpi_card("Dolaptaki Kalem", "0", "Güncel kayıt")
+        self.kpi_stock, self.kpi_stock_sub = self._make_kpi_card(
+            "Dolaptaki Kalem", "0", "Güncel kayıt"
+        )
         self.kpi_quarantine, self.kpi_quarantine_sub = self._make_kpi_card(
             "İnceleme Bekleyen", "0", "Şüpheli fiş/girdi"
         )
@@ -296,7 +301,9 @@ class MainWindow(QMainWindow):
         waste_card = QFrame()
         waste_card.setObjectName("Card")
         w_lay = QVBoxLayout(waste_card)
-        w_lay.addWidget(self._section_label("Kesintide Bozulma Riski", "Hangi ürün daha hızlı etkileniyor?"))
+        w_lay.addWidget(self._section_label(
+            "Kesintide Bozulma Riski", "Hangi ürün daha hızlı etkileniyor?"
+        ))
         self.waste_chart_view = QChartView(self._build_chart("İsraf Riski", "Miktar"))
         self.waste_chart_view.setMinimumHeight(290)
         self.waste_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -306,7 +313,9 @@ class MainWindow(QMainWindow):
         div_card = QFrame()
         div_card.setObjectName("Card")
         d_lay = QVBoxLayout(div_card)
-        d_lay.addWidget(self._section_label("Tarif Çeşitliliği", "Son günlerdeki tekrar dengesi (0-100)"))
+        d_lay.addWidget(self._section_label(
+            "Tarif Çeşitliliği", "Son günlerdeki tekrar dengesi (0-100)"
+        ))
         self.diversity_chart_view = QChartView(self._build_chart("Çeşitlilik", "Skor (%)"))
         self.diversity_chart_view.setMinimumHeight(290)
         self.diversity_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -556,7 +565,8 @@ class MainWindow(QMainWindow):
 
         self.tbl_quarantine.setRowCount(len(snap.quarantine_rows))
         for r_idx, q in enumerate(snap.quarantine_rows):
-            durum_tr = {"pending": "Bekliyor", "approved": "Onaylandı", "rejected": "Reddedildi"}.get(
+            status_map = {"pending": "Bekliyor", "approved": "Onaylandı", "rejected": "Reddedildi"}
+            durum_tr = status_map.get(
                 q.status, q.status
             )
             self.tbl_quarantine.setItem(r_idx, 0, QTableWidgetItem(str(q.id)))
