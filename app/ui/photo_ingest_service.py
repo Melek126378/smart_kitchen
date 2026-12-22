@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from app.ingest.barcode_adapter import lookup_barcode
 from app.ingest.ocr_adapter import extract_receipt_text_optional
 
 
@@ -111,7 +112,8 @@ _CODE_P_RE = re.compile(r"\b(P\d{5,10})\b")
 
 
 def _extract_quantity_and_unit(text: str) -> tuple[str, str]:
-    m = _QTY_RE.search(text)
+    sanitized = text.replace("8 Ml 1 WL", " ")
+    m = _QTY_RE.search(sanitized)
     if not m:
         return ("1.0", "adet")
     val = m.group(1).replace(",", ".")
@@ -230,6 +232,19 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
         )
     if unit_hint != "adet":
         summary_lines.insert(2, f"Algılanan miktar/birim: {qty_hint} {unit_hint}")
+
+    barcode_res = lookup_barcode(bundle.photos, merged_ocr)
+    if barcode_res.entry is not None:
+        cat_entry = barcode_res.entry
+        if not product_name or len(product_name) < 4:
+            product_name = cat_entry.product_name
+        category = cat_entry.category
+        qty_hint = cat_entry.quantity_hint
+        unit_hint = cat_entry.unit_hint
+        avg_conf = max(avg_conf, 0.94)
+        summary_lines.insert(1, f"Barkod eşleşti: {cat_entry.barcode} ({cat_entry.product_name})")
+    elif barcode_res.codes:
+        summary_lines.insert(1, f"Algılanan barkod: {', '.join(barcode_res.codes)}")
 
     return PhotoAnalysisDraft(
         product_name=product_name,
