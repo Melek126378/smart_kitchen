@@ -55,7 +55,9 @@ def _session_with_catalog() -> Session:
 def test_allergen_hierarchy_blocks_descendant() -> None:
     session = _session_with_catalog()
     hh = Household(name="H1", servings=2, allergens=["milk"], medications=[])
-    res = evaluate_recipe_safety(session, hh, ["lactose", "rice"], as_of=datetime(2026, 6, 1, tzinfo=UTC))
+    res = evaluate_recipe_safety(
+        session, hh, ["lactose", "rice"], as_of=datetime(2026, 6, 1, tzinfo=UTC)
+    )
     assert res.status == "block"
     assert res.is_safe_to_serve is False
 
@@ -81,5 +83,7 @@ def test_drug_food_contraindicated_blocks() -> None:
         allergens=[],
         medications=[{"drug_class": "statin"}],
     )
-    res = evaluate_recipe_safety(session, hh, ["grapefruit"], as_of=datetime(2026, 6, 1, tzinfo=UTC))
+    res = evaluate_recipe_safety(
+        session, hh, ["grapefruit"], as_of=datetime(2026, 6, 1, tzinfo=UTC)
+    )
     assert res.status == "block"

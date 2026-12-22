@@ -1,5 +1,5 @@
 ﻿from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -29,6 +29,12 @@ class SafetyEvaluation:
     @property
     def is_safe_to_serve(self) -> bool:
         return self.status in ("allow", "warn")
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _collect_allergen_descendants(session: Session, root_code: str) -> set[str]:
@@ -64,6 +70,7 @@ def evaluate_recipe_safety(
 ) -> SafetyEvaluation:
     findings: list[SafetyFinding] = []
     normalized_tokens = {t.strip().lower() for t in ingredient_tokens if t.strip()}
+    as_of_utc = _as_utc(as_of)
 
     if not normalized_tokens:
         findings.append(
@@ -120,7 +127,8 @@ def evaluate_recipe_safety(
             if rule.food.lower() not in normalized_tokens:
                 continue
 
-            age_days = (as_of - rule.effective_from).total_seconds() / 86400.0
+            effective_utc = _as_utc(rule.effective_from)
+            age_days = (as_of_utc - effective_utc).total_seconds() / 86400.0
             if age_days > max_rule_age_days or rule.confidence < Decimal("0.50"):
                 findings.append(
                     SafetyFinding(
