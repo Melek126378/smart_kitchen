@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from importlib import import_module
@@ -103,6 +104,62 @@ def extract_barcodes_from_image(image_path: Path) -> tuple[str, ...]:
     return tuple(codes)
 
 
+_CATALOG_FILE = Path("data/barcode_catalog.json")
+
+
+def load_persisted_catalog() -> dict[str, BarcodeCatalogEntry]:
+    merged = dict(_LOCAL_CATALOG)
+    if not _CATALOG_FILE.exists():
+        return merged
+    try:
+        raw = json.loads(_CATALOG_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return merged
+    if not isinstance(raw, dict):
+        return merged
+    for code, item in raw.items():
+        if not isinstance(item, dict):
+            continue
+        norm = normalize_barcode(str(code))
+        name = str(item.get("product_name", "")).strip()
+        if not norm or not name:
+            continue
+        merged[norm] = BarcodeCatalogEntry(
+            barcode=norm,
+            product_name=name,
+            category=str(item.get("category", "Genel Mutfak")).strip() or "Genel Mutfak",
+            quantity_hint=str(item.get("quantity_hint", "1.0")).strip() or "1.0",
+            unit_hint=str(item.get("unit_hint", "adet")).strip() or "adet",
+        )
+    return merged
+
+
+def save_catalog_entry(entry: BarcodeCatalogEntry) -> None:
+    norm = normalize_barcode(entry.barcode)
+    if len(norm) not in (8, 12, 13, 14) or not entry.product_name.strip():
+        return
+    _CATALOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    current: dict[str, dict[str, str]] = {}
+    if _CATALOG_FILE.exists():
+        try:
+            loaded = json.loads(_CATALOG_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                current = {str(k): dict(v) for k, v in loaded.items() if isinstance(v, dict)}
+        except Exception:
+            current = {}
+    current[norm] = {
+        "product_name": entry.product_name.strip(),
+        "category": entry.category.strip() or "Genel Mutfak",
+        "quantity_hint": entry.quantity_hint.strip() or "1.0",
+        "unit_hint": entry.unit_hint.strip() or "adet",
+    }
+    _CATALOG_FILE.write_text(
+        json.dumps(current, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def lookup_barcode(
     image_paths: tuple[Path, ...],
     ocr_text: str = "",
@@ -123,9 +180,10 @@ def lookup_barcode(
                 source = "ocr_ean"
 
     entry: BarcodeCatalogEntry | None = None
+    catalog = load_persisted_catalog()
     for code in codes:
-        if code in _LOCAL_CATALOG:
-            entry = _LOCAL_CATALOG[code]
+        if code in catalog:
+            entry = catalog[code]
             break
 
     return BarcodeLookupResult(codes=tuple(codes), entry=entry, source=source)
