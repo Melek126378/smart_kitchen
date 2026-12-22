@@ -85,7 +85,7 @@ class CameraCaptureDialog(QDialog):
             return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         target = self._save_dir / f"cam_{stamp}.jpg"
-        image.save(str(target), b"JPG", 90)
+        image.save(str(target), quality=90)
         self.captured_path = target
         self.accept()
 
