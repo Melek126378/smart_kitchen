@@ -48,9 +48,9 @@ def test_analyze_detects_category_and_hints_from_ocr(
     assert draft.category == "Süt & Kahvaltılık"
     assert draft.confidence == 0.85
     assert draft.ocr_statuses == ["front.jpg:ok", "back.jpg:ok"]
-    assert "SKT/TETT ipucu" in draft.detected_hints
-    assert "İçindekiler/alerjen ipucu" in draft.detected_hints
-    assert "Parti/Lot ipucu" in draft.detected_hints
+    assert "SKT/TETT" in draft.detected_hints
+    assert "İçindekiler/Alerjen" in draft.detected_hints
+    assert "Parti/Lot" in draft.detected_hints
 
 
 def test_analyze_falls_back_to_filename_when_ocr_unavailable(
@@ -75,7 +75,7 @@ def test_analyze_falls_back_to_filename_when_ocr_unavailable(
     assert draft.category == "Et & Protein"
     assert draft.confidence == 0.0
     assert draft.ocr_statuses == ["taze_tavuk_gogus.jpg:unavailable"]
-    assert "OCR metni okunamadı" in draft.raw_excerpt
+    assert "Temiz etiket metni algılanmadı." in draft.raw_excerpt
 
 
 def test_analyze_extracts_product_lot_and_expiry_hints(

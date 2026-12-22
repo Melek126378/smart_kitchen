@@ -22,12 +22,18 @@ class PhotoAnalysisDraft:
     photo_count: int
     ocr_statuses: list[str]
     detected_hints: list[str]
+    warnings: list[str]
     raw_excerpt: str
+    summary_text: str
 
 
 _DATE_DOT_RE = re.compile(r"\b(\d{2})[./-](\d{2})[./-](\d{4})\b")
 _DATE_ISO_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
-_LOT_RE = re.compile(r"\b(?:lot|parti|batch)[:\s#-]*([A-Z0-9-]{2,20})\b", re.IGNORECASE)
+_LOT_RE = re.compile(
+    r"\b(?:lot|parti|batch|cesit\s*no|çeşit\s*no)[:\s#-]*([A-Z0-9-]{2,20})\b",
+    re.IGNORECASE,
+)
+_NOISE_LINE_RE = re.compile(r"^[\W_]+$|^(was|rtrd|us|net miktar|ikolatal)\b", re.IGNORECASE)
 
 
 def _extract_expiry_iso(text: str) -> str | None:
@@ -54,15 +60,24 @@ def _extract_lot_code(text: str) -> str:
     return m.group(1).upper() if m else ""
 
 
+def _is_noisy_line(line: str) -> bool:
+    s = line.strip()
+    if len(s) < 4 or _NOISE_LINE_RE.match(s):
+        return True
+    alpha = sum(ch.isalpha() for ch in s)
+    return alpha < 3
+
+
 def _extract_product_name(merged_ocr: str, fallback_stem: str, category: str) -> str:
-    for line in merged_ocr.splitlines():
-        cleaned = line.strip()
+    skip_prefixes = ("skt", "tett", "lot", "parti", "içindekiler", "alerjen", "cesit", "çeşit")
+    for raw in merged_ocr.splitlines():
+        cleaned = raw.strip()
         if cleaned.startswith("[Foto "):
             cleaned = cleaned.split("]", 1)[-1].strip()
         low = cleaned.lower()
-        skip_prefixes = ("skt", "tett", "lot", "parti", "içindekiler", "alerjen")
-        if cleaned and not low.startswith(skip_prefixes):
-            return cleaned[:60]
+        if not cleaned or low.startswith(skip_prefixes) or _is_noisy_line(cleaned):
+            continue
+        return cleaned.split(" • ", 1)[0][:60]
 
     noise_re = r"\b(whatsapp|image|img|cam|photo|at|\d{4}|\d{2})\b"
     cleaned_stem = re.sub(noise_re, " ", fallback_stem.lower())
@@ -76,6 +91,7 @@ def _extract_product_name(merged_ocr: str, fallback_stem: str, category: str) ->
 def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     texts: list[str] = []
     statuses: list[str] = []
+    warnings: list[str] = []
     confidences: list[float] = []
     name_corpus: list[str] = []
 
@@ -83,8 +99,15 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
         name_corpus.append(path.stem.replace("_", " ").replace("-", " "))
         res = extract_receipt_text_optional(path)
         statuses.append(f"{path.name}:{res.status}")
+        if res.status in {"empty", "error"}:
+            msg = res.error or "Görüntüden metin okunamadı (parlama veya bulanıklık olabilir)."
+            warnings.append(f"{path.name}: {msg}")
+        elif res.error:
+            warnings.append(f"{path.name}: {res.error}")
         if res.text.strip():
-            texts.append(f"[Foto {idx}: {path.name}] {res.text.strip()}")
+            clean_lines = [ln for ln in res.text.splitlines() if not _is_noisy_line(ln)]
+            if clean_lines:
+                texts.append(f"[Foto {idx}] " + " • ".join(clean_lines[:4]))
         confidences.append(res.confidence)
 
     merged_ocr = "\n".join(texts).strip()
@@ -111,18 +134,26 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     product_name = _extract_product_name(merged_ocr, first_stem, category)
 
     if expiry_iso or any(k in combined_for_guess for k in ("skt", "son tüketim", "tett", "exp")):
-        hints.append("SKT/TETT ipucu")
+        hints.append("SKT/TETT")
     if any(k in combined_for_guess for k in ("alerjen", "içindekiler", "laktoz", "gluten")):
-        hints.append("İçindekiler/alerjen ipucu")
+        hints.append("İçindekiler/Alerjen")
     if lot_code or any(k in combined_for_guess for k in ("lot", "parti", "batch")):
-        hints.append("Parti/Lot ipucu")
-    if not merged_ocr and bundle.photos:
-        hints.append("OCR metni çıkmadı (dosya adı/görsel önizleme kullanıldı)")
+        hints.append("Parti/Lot")
 
-    excerpt = (
-        merged_ocr[:300]
-        if merged_ocr
-        else "OCR metni okunamadı (cv2/pytesseract kurulu değil veya boş)."
+    excerpt = merged_ocr[:300] if merged_ocr else "Temiz etiket metni algılanmadı."
+
+    summary_lines = [
+        f"Kategori: {category}  |  Güven: %{int(round(avg_conf * 100))}",
+        f"Fotoğraf: {len(bundle.photos)} adet ({', '.join(statuses) if statuses else 'yok'})",
+    ]
+    if hints:
+        summary_lines.append(f"Bulunan ipuçları: {', '.join(hints)}")
+    if warnings:
+        summary_lines.append("Uyarılar:")
+        summary_lines.extend(f"  • {w}" for w in warnings[:4])
+    summary_lines.append(f"Okunan özet: {excerpt}")
+    summary_lines.append(
+        "Not: Otomatik stoğa eklenmedi; kontrol edip Stoğa Ekle'ye basın."
     )
 
     return PhotoAnalysisDraft(
@@ -135,5 +166,7 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
         photo_count=len(bundle.photos),
         ocr_statuses=statuses,
         detected_hints=hints,
+        warnings=warnings,
         raw_excerpt=excerpt,
+        summary_text="\n".join(summary_lines),
     )

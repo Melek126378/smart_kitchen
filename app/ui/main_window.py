@@ -852,20 +852,14 @@ class MainWindow(QMainWindow):
         bundle = ProductPhotoBundle(photos=tuple(self._product_photos))
         draft = analyze_product_photos(bundle)
         hints_txt = ", ".join(draft.detected_hints) if draft.detected_hints else "Yok"
-        status_txt = ", ".join(draft.ocr_statuses)
         summary = (
             f"Fotoğraf: {draft.photo_count} | Kategori: {draft.category} | "
             f"Güven: {draft.confidence} | İpuçları: {hints_txt}"
         )
         self.lbl_photo_status.setText(summary)
-        detail = (
-            f"Kategori: {draft.category}\n"
-            f"Güven: {draft.confidence}\n"
-            f"OCR Durumu: {status_txt}\n"
-            f"İpuçları: {hints_txt}\n"
-            f"Metin: {draft.raw_excerpt}"
-        )
-        self.txt_analysis_result.setPlainText(detail)
+        detail = draft.summary_text
+        if hasattr(self, "txt_analysis_result"):
+            self.txt_analysis_result.setPlainText(draft.summary_text)
         filled: list[str] = []
         if draft.product_name and not self.inp_product.text().strip():
             self.inp_product.setText(draft.product_name)
