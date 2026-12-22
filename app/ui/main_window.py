@@ -1,6 +1,5 @@
-from typing import Literal
-from typing import Literal
 import sys
+from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import Qt
