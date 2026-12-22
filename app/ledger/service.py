@@ -30,6 +30,14 @@ class LedgerAppendInput:
     note: str | None = None
 
 
+@dataclass
+class _StockState:
+    quantity: Decimal
+    unit: str
+    nearest_expiry: datetime | None
+    last_ledger_id: int
+
+
 def build_idempotency_key(payload: dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -136,28 +144,27 @@ def rebuild_all_projections(session: Session) -> int:
     session.execute(delete(CurrentStockProjection))
     entries = list(session.scalars(select(StockLedger).order_by(StockLedger.id.asc())))
 
-    state: dict[tuple[int, int, str], dict[str, object]] = {}
+    state: dict[tuple[int, int, str], _StockState] = {}
     for entry in entries:
         lot_key = entry.lot_code or ""
         key = (entry.household_id, entry.product_id, lot_key)
         current = state.get(key)
         if current is None:
-            current = {
-                "quantity": Decimal("0"),
-                "unit": entry.unit,
-                "nearest_expiry": entry.expires_at,
-                "last_ledger_id": entry.id,
-            }
+            current = _StockState(
+                quantity=Decimal("0"),
+                unit=entry.unit,
+                nearest_expiry=entry.expires_at,
+                last_ledger_id=entry.id,
+            )
             state[key] = current
 
-        current["quantity"] = Decimal(str(current["quantity"])) + Decimal(str(entry.delta_qty))
-        current["unit"] = entry.unit
-        current["last_ledger_id"] = entry.id
+        current.quantity = current.quantity + Decimal(str(entry.delta_qty))
+        current.unit = entry.unit
+        current.last_ledger_id = entry.id
 
         if entry.expires_at is not None:
-            existing_exp = current["nearest_expiry"]
-            if existing_exp is None or entry.expires_at < existing_exp:
-                current["nearest_expiry"] = entry.expires_at
+            if current.nearest_expiry is None or entry.expires_at < current.nearest_expiry:
+                current.nearest_expiry = entry.expires_at
 
     count = 0
     for (household_id, product_id, lot_key), info in state.items():
@@ -166,10 +173,10 @@ def rebuild_all_projections(session: Session) -> int:
                 household_id=household_id,
                 product_id=product_id,
                 lot_code=lot_key,
-                quantity=Decimal(str(info["quantity"])),
-                unit=str(info["unit"]),
-                nearest_expiry=info["nearest_expiry"],
-                last_ledger_id=int(info["last_ledger_id"]),
+                quantity=info.quantity,
+                unit=info.unit,
+                nearest_expiry=info.nearest_expiry,
+                last_ledger_id=info.last_ledger_id,
             )
         )
         count += 1
