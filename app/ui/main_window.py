@@ -178,7 +178,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Akıllı Mutfak Defteri")
         title.setObjectName("BrandTitle")
         sub = QLabel(
-            "Dolaptakileri takip et, şüpheli fişleri ayıkla ve elektrik kesintisinde neyin bozulacağını gör."
+            "Dolaptakileri takip et, şüpheli fişleri ayıkla ve kesintide neyin bozulacağını gör."
         )
         sub.setObjectName("BrandSub")
         text_col.addWidget(title)
@@ -359,7 +359,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(
             self._section_label(
                 "Dolaptaki Güncel Stok",
-                "Tüm hareketler kayıt defterinden türetilir; doğrudan silme veya gizli oynama yoktur.",
+                "Tüm hareketler kayıt defterinden türetilir; gizli oynama yoktur.",
             )
         )
         self.tbl_stock = self._make_table(["Ürün", "Parti Kodu", "Miktar", "Son Tüketim"])
@@ -409,7 +409,7 @@ class MainWindow(QMainWindow):
         cards.addWidget(
             self._scenario_card(
                 "Bozuk Parti Yayılımı",
-                "Bir süt/malzeme partisinin bozulduğunu varsayar ve buna bağlı alt ürünleri listeler.",
+                "Bir malzeme partisinin bozulduğunu varsayar ve etkilenen alt ürünleri listeler.",
                 "Bozuk Parti Enjekte Et",
                 "danger",
                 self._run_spoiled_lot_crisis,
@@ -427,7 +427,7 @@ class MainWindow(QMainWindow):
         cards.addWidget(
             self._scenario_card(
                 "6 Saat Elektrik Kesintisi",
-                "Buzdolabı sıcaklığı yükseldiğinde hangi ürünlerin öncelikli tüketilmesi gerektiğini hesaplar.",
+                "Sıcaklık yükseldiğinde hangi ürünlerin önce tüketilmesi gerektiğini hesaplar.",
                 "6 Saat Kesinti Simüle Et",
                 "primary",
                 self._run_outage_sim,
