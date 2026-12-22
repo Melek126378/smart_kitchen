@@ -75,7 +75,7 @@ def trigger_spoiled_lot_crisis(
             ratio=Decimal("0.5000"),
             relation_type="crisis_inject",
         )
-        payload = {"crisis": "spoil", "lot": root_lot_code, "ts": now.date().isoformat()}
+        payload: dict[str, object] = {"crisis": "spoil", "lot": root_lot_code, "ts": now.date().isoformat()}
         idem = build_idempotency_key(payload)
         append_ledger_entry(
             db,
