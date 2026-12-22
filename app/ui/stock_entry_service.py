@@ -51,7 +51,7 @@ def add_stock_entry(
         product = db.scalar(select(Product).where(Product.name == clean_name))
         if product is None:
             slug = re.sub(r"[^A-Z0-9]+", "-", clean_name.upper()).strip("-")[:12] or "ITEM"
-        digest = hashlib.sha1(f"{clean_name}|{clean_lot}".encode("utf-8")).hexdigest()[:6].upper()
+        digest = hashlib.sha1(f"{clean_name}|{clean_lot}".encode()).hexdigest()[:6].upper()
         sku_code = f"SKU-{slug}-{digest}"
         product = Product(sku=sku_code, name=clean_name)
         db.add(product)
