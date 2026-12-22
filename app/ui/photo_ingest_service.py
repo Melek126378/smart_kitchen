@@ -236,8 +236,7 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     barcode_res = lookup_barcode(bundle.photos, merged_ocr)
     if barcode_res.entry is not None:
         cat_entry = barcode_res.entry
-        if not product_name or len(product_name) < 4:
-            product_name = cat_entry.product_name
+        product_name = cat_entry.product_name
         category = cat_entry.category
         qty_hint = cat_entry.quantity_hint
         unit_hint = cat_entry.unit_hint

@@ -861,10 +861,10 @@ class MainWindow(QMainWindow):
         if hasattr(self, "txt_analysis_result"):
             self.txt_analysis_result.setPlainText(draft.summary_text)
         filled: list[str] = []
-        if draft.product_name and not self.inp_product.text().strip():
+        if draft.product_name:
             self.inp_product.setText(draft.product_name)
             filled.append("ürün adı")
-        if draft.lot_code and not self.inp_lot.text().strip():
+        if draft.lot_code:
             self.inp_lot.setText(draft.lot_code)
             filled.append("parti kodu")
         if draft.expiry_iso_hint:
