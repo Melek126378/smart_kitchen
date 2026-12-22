@@ -61,6 +61,7 @@ def extract_receipt_text_optional(
 
     cv2 = _try_import("cv2")
     pytesseract = _try_import("pytesseract")
+    _apply_tesseract_cmd(pytesseract)
     if cv2 is None or pytesseract is None:
         return OcrExtractionResult(
             status="unavailable",
