@@ -67,7 +67,7 @@ def add_stock_entry(
         entry_input = LedgerAppendInput(
             household_id=household.id,
             product_id=product.id,
-            event_type="purchase",
+            event_type="receipt",
             delta_qty=quantity,
             unit=unit,
             occurred_at=now_utc,
