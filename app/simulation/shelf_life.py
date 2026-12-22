@@ -30,7 +30,7 @@ def compute_effective_remaining_days(
         hourly_decay = Decimal("0.060")
 
     temp_delta = max(Decimal("0"), Decimal(str(ambient_temp_c - 20.0)))
-        temp_factor = Decimal("1.0") + temp_delta * Decimal("0.03")
+    temp_factor = Decimal("1.0") + temp_delta * Decimal("0.03")
     lost_days = Decimal(max(0, outage_hours)) * hourly_decay * temp_factor
     remaining = base_remaining_days - lost_days
     if remaining < Decimal("0"):
