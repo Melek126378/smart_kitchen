@@ -54,8 +54,8 @@ def add_stock_entry(
         digest = hashlib.sha1(f"{clean_name}|{clean_lot}".encode("utf-8")).hexdigest()[:6].upper()
         sku_code = f"SKU-{slug}-{digest}"
         product = Product(sku=sku_code, name=clean_name)
-            db.add(product)
-            db.flush()
+        db.add(product)
+        db.flush()
 
         payload: dict[str, object] = {
             "source": "ui_form",
