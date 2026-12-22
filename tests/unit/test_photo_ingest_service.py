@@ -11,7 +11,7 @@ def test_analyze_empty_bundle_returns_defaults() -> None:
     draft = analyze_product_photos(ProductPhotoBundle())
 
     assert draft.photo_count == 0
-    assert draft.confidence == 0.34
+    assert draft.confidence == 0.0
     assert draft.category == "Genel Mutfak"
     assert draft.ocr_statuses == []
     assert draft.detected_hints == []
@@ -73,7 +73,7 @@ def test_analyze_falls_back_to_filename_when_ocr_unavailable(
     draft = analyze_product_photos(ProductPhotoBundle(photos=(img,)))
 
     assert draft.category == "Et & Protein"
-    assert draft.confidence == 0.0
+    assert draft.confidence == 0.34
     assert draft.ocr_statuses == ["taze_tavuk_gogus.jpg:unavailable"]
     assert "Temiz etiket metni algılanmadı." in draft.raw_excerpt
 
