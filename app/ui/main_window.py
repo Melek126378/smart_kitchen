@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.camera_dialog import CameraCaptureDialog
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
     trigger_outage_crisis,
@@ -829,12 +830,16 @@ class MainWindow(QMainWindow):
         self.txt_analysis_result.clear()
 
     def _open_camera_fallback(self) -> None:
-        QMessageBox.information(
-            self,
-            "Kamera Erişimi",
-            "Canlı kamera modülü bu sürümde opsiyoneldir. "
-            "Fotoğraf Ekle (Çoklu) ile istediğiniz kadar görsel seçebilirsiniz.",
-        )
+        save_dir = Path("data/captured_photos")
+        dlg = CameraCaptureDialog(save_dir, self)
+        if dlg.exec() and dlg.captured_path is not None:
+            if dlg.captured_path not in self._product_photos:
+                self._product_photos.append(dlg.captured_path)
+            self._refresh_photo_list()
+            self.lbl_photo_status.setText(
+                f"Kamera ile eklendi: {dlg.captured_path.name} "
+                f"(Toplam {len(self._product_photos)} fotoğraf)"
+            )
 
     def _analyze_selected_photos(self) -> None:
         if not self._product_photos:
