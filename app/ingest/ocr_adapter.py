@@ -1,0 +1,75 @@
+from dataclasses import dataclass
+from importlib import import_module
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class OcrExtractionResult:
+    status: str
+    text: str
+    confidence: float
+    backend: str
+    error: str | None = None
+
+
+def _try_import(module_name: str) -> Any | None:
+    try:
+        return import_module(module_name)
+    except ImportError:
+        return None
+
+
+def extract_receipt_text_optional(
+    image_path: Path,
+    *,
+    fallback_text: str = "",
+) -> OcrExtractionResult:
+    """OpenCV/Tesseract kuruluysa fiş metni çıkarır; değilse güvenli fallback döner."""
+    if not image_path.exists():
+        return OcrExtractionResult(
+            status="missing_file",
+            text=fallback_text,
+            confidence=0.0,
+            backend="none",
+            error=f"Dosya bulunamadı: {image_path}",
+        )
+
+    cv2 = _try_import("cv2")
+    pytesseract = _try_import("pytesseract")
+    if cv2 is None or pytesseract is None:
+        return OcrExtractionResult(
+            status="unavailable",
+            text=fallback_text,
+            confidence=0.0,
+            backend="optional_disabled",
+            error="cv2 veya pytesseract kurulu değil ([ocr] opsiyonel).",
+        )
+
+    try:
+        image = cv2.imread(str(image_path))
+        if image is None:
+            return OcrExtractionResult(
+                status="decode_error",
+                text=fallback_text,
+                confidence=0.0,
+                backend="opencv+tesseract",
+                error="Görüntü okunamadı.",
+            )
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        text = str(pytesseract.image_to_string(gray)).strip()
+        conf = 0.80 if text else 0.0
+        return OcrExtractionResult(
+            status="ok" if text else "empty",
+            text=text or fallback_text,
+            confidence=conf,
+            backend="opencv+tesseract",
+        )
+    except Exception as exc:  # pragma: no cover
+        return OcrExtractionResult(
+            status="error",
+            text=fallback_text,
+            confidence=0.0,
+            backend="opencv+tesseract",
+            error=str(exc),
+        )
