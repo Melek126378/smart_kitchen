@@ -17,6 +17,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui.crisis_actions import (
+    trigger_malicious_receipt_crisis,
+    trigger_outage_crisis,
+    trigger_spoiled_lot_crisis,
+)
 from app.ui.dashboard_service import DashboardSnapshot, decide_quarantine, load_dashboard_snapshot
 
 
@@ -24,22 +29,30 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Akıllı Mutfak — Güvenlik, Simülasyon ve Çeşitlilik")
-        self.resize(1180, 760)
+        self.resize(1220, 780)
         self._snapshot: DashboardSnapshot | None = None
 
         root = QWidget(self)
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
 
-        # Üst bar: kriz simülasyonu ve yenileme
+        # Üst bar: canlı kriz aksiyonları ve yenileme
         top_bar = QHBoxLayout()
         self.lbl_household = QLabel("Hane: -")
-        self.btn_outage = QPushButton("6 Saat Kesinti Simüle Et")
+        self.btn_spoil_lot = QPushButton("Bozuk Parti Enjekte Et")
+        self.btn_bad_receipt = QPushButton("Hileli Fiş Yükle")
+        self.btn_outage = QPushButton("6 Saat Kesinti")
         self.btn_refresh = QPushButton("Yenile")
+
+        self.btn_spoil_lot.clicked.connect(self._run_spoiled_lot_crisis)
+        self.btn_bad_receipt.clicked.connect(self._run_malicious_receipt_crisis)
         self.btn_outage.clicked.connect(self._run_outage_sim)
         self.btn_refresh.clicked.connect(self.reload_data)
+
         top_bar.addWidget(self.lbl_household)
         top_bar.addStretch()
+        top_bar.addWidget(self.btn_spoil_lot)
+        top_bar.addWidget(self.btn_bad_receipt)
         top_bar.addWidget(self.btn_outage)
         top_bar.addWidget(self.btn_refresh)
         layout.addLayout(top_bar)
@@ -166,16 +179,20 @@ class MainWindow(QMainWindow):
         series.attachAxis(axis_y)
         self.diversity_chart_view.setChart(chart)
 
+    def _run_spoiled_lot_crisis(self) -> None:
+        report = trigger_spoiled_lot_crisis()
+        self.reload_data()
+        QMessageBox.information(self, "Bozuk Parti Kriz Raporu", report.summary)
+
+    def _run_malicious_receipt_crisis(self) -> None:
+        report = trigger_malicious_receipt_crisis()
+        self.reload_data()
+        QMessageBox.warning(self, "Hileli Fiş Karantina Raporu", report.summary)
+
     def _run_outage_sim(self) -> None:
+        report = trigger_outage_crisis(outage_hours=6)
         self.reload_data(outage_hours=6)
-        snap = self._snapshot
-        if snap is not None:
-            QMessageBox.information(
-                self,
-                "Kesinti Simülasyonu",
-                f"Riskli kalem: {snap.outage.total_at_risk_items} | "
-                f"Tahmini bozulma: {snap.outage.estimated_spoilage_qty}",
-            )
+        QMessageBox.information(self, "Kesinti Simülasyonu", report.summary)
 
     def _review_selected(self, decision: Literal["approved", "rejected"]) -> None:
         row = self.tbl_quarantine.currentRow()
