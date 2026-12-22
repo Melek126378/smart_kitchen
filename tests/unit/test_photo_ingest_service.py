@@ -76,3 +76,30 @@ def test_analyze_falls_back_to_filename_when_ocr_unavailable(
     assert draft.confidence == 0.0
     assert draft.ocr_statuses == ["taze_tavuk_gogus.jpg:unavailable"]
     assert "OCR metni okunamadı" in draft.raw_excerpt
+
+
+def test_analyze_extracts_product_lot_and_expiry_hints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.ingest.ocr_adapter import OcrExtractionResult
+    from app.ui import photo_ingest_service
+    from app.ui.photo_ingest_service import ProductPhotoBundle, analyze_product_photos
+
+    img = tmp_path / "label.jpg"
+    img.write_bytes(b"fake")
+
+    def fake_ocr(_path: Path, fallback_text: str | None = None) -> OcrExtractionResult:
+        return OcrExtractionResult(
+            text="Tam Yağlı Süt\nLot: L-402\nSKT: 30.12.2026",
+            confidence=0.92,
+            status="ok",
+            backend="tesseract",
+        )
+
+    monkeypatch.setattr(photo_ingest_service, "extract_receipt_text_optional", fake_ocr)
+
+    draft = analyze_product_photos(ProductPhotoBundle(photos=(img,)))
+
+    assert draft.product_name == "Tam Yağlı Süt"
+    assert draft.lot_code == "L-402"
+    assert draft.expiry_iso_hint == "2026-12-30"

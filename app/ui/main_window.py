@@ -866,6 +866,22 @@ class MainWindow(QMainWindow):
             f"Metin: {draft.raw_excerpt}"
         )
         self.txt_analysis_result.setPlainText(detail)
+        filled: list[str] = []
+        if draft.product_name and not self.inp_product.text().strip():
+            self.inp_product.setText(draft.product_name)
+            filled.append("ürün adı")
+        if draft.lot_code and not self.inp_lot.text().strip():
+            self.inp_lot.setText(draft.lot_code)
+            filled.append("parti kodu")
+        if draft.expiry_iso_hint:
+            parsed = QDate.fromString(draft.expiry_iso_hint, "yyyy-MM-dd")
+            if parsed.isValid():
+                self.inp_exp.setDate(parsed)
+                filled.append("SKT")
+
+        if filled:
+            detail = f"{detail}\nOtomatik doldurulan alanlar: {', '.join(filled)}"
+
         self._refresh_photo_list()
         QMessageBox.information(self, "Fotoğraf Analiz Özeti", detail)
 
