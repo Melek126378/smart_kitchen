@@ -1,20 +1,23 @@
 import sys
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDateEdit,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -32,6 +36,10 @@ from app.ui.crisis_actions import (
     trigger_spoiled_lot_crisis,
 )
 from app.ui.dashboard_service import DashboardSnapshot, decide_quarantine, load_dashboard_snapshot
+from app.ui.photo_ingest_service import (
+    ProductPhotoBundle,
+    analyze_product_photos,
+)
 from app.ui.stock_entry_service import add_stock_entry
 
 APP_QSS = """
@@ -147,6 +155,7 @@ class MainWindow(QMainWindow):
         self.resize(1260, 820)
         self.setMinimumSize(1020, 680)
         self._snapshot: DashboardSnapshot | None = None
+        self._product_photos: list[Path] = []
         self._nav_buttons: list[QPushButton] = []
 
         root = QWidget(self)
@@ -390,6 +399,68 @@ class MainWindow(QMainWindow):
         row.addWidget(self.inp_exp, stretch=1)
         row.addWidget(self.btn_add_stock)
         form_lay.addLayout(row)
+
+        photo_hint = QLabel(
+            "Ürünle ilgili istediğin kadar fotoğraf ekleyebilirsin "
+            "(ön yüz, arka yüz, içindekiler, barkod, SKT vb.)."
+        )
+        photo_hint.setObjectName("MutedHint")
+        photo_hint.setWordWrap(True)
+        form_lay.addWidget(photo_hint)
+
+        photo_row = QHBoxLayout()
+        photo_row.setSpacing(8)
+        self.btn_add_photos = QPushButton("Fotoğraf Ekle (Çoklu)")
+        self.btn_remove_photo = QPushButton("Seçileni Kaldır")
+        self.btn_clear_photos = QPushButton("Tümünü Temizle")
+        self.btn_camera = QPushButton("Kamera Aç")
+        self.btn_analyze = QPushButton("Fotoğrafları Analiz Et")
+        self.btn_analyze.setProperty("tone", "warn")
+
+        self.btn_add_photos.clicked.connect(self._pick_photos)
+        self.btn_remove_photo.clicked.connect(self._remove_selected_photo)
+        self.btn_clear_photos.clicked.connect(self._clear_photos)
+        self.btn_camera.clicked.connect(self._open_camera_fallback)
+        self.btn_analyze.clicked.connect(self._analyze_selected_photos)
+
+        for b in (
+            self.btn_add_photos,
+            self.btn_remove_photo,
+            self.btn_clear_photos,
+            self.btn_camera,
+            self.btn_analyze,
+        ):
+            photo_row.addWidget(b)
+        photo_row.addStretch()
+        form_lay.addLayout(photo_row)
+
+        self.lst_photos = QListWidget()
+        self.lst_photos.setMaximumHeight(82)
+        form_lay.addWidget(self.lst_photos)
+
+        self.thumb_scroll = QScrollArea()
+        self.thumb_scroll.setWidgetResizable(True)
+        self.thumb_scroll.setMaximumHeight(124)
+        self.thumb_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.thumb_container = QWidget()
+        self.thumb_layout = QHBoxLayout(self.thumb_container)
+        self.thumb_layout.setContentsMargins(2, 2, 2, 2)
+        self.thumb_layout.setSpacing(8)
+        self.thumb_layout.addStretch()
+        self.thumb_scroll.setWidget(self.thumb_container)
+        form_lay.addWidget(self.thumb_scroll)
+
+        self.lbl_photo_status = QLabel("Analiz durumu: Henüz fotoğraf eklenmedi.")
+        self.lbl_photo_status.setObjectName("MutedHint")
+        self.lbl_photo_status.setWordWrap(True)
+        form_lay.addWidget(self.lbl_photo_status)
+
+        self.txt_analysis_result = QTextEdit()
+        self.txt_analysis_result.setReadOnly(True)
+        self.txt_analysis_result.setMaximumHeight(92)
+        self.txt_analysis_result.setPlaceholderText("Analiz çıktısı burada görünür.")
+        form_lay.addWidget(self.txt_analysis_result)
+
         layout.addWidget(form_card)
 
         card = QFrame()
@@ -681,6 +752,117 @@ class MainWindow(QMainWindow):
         self.reload_data(outage_hours=6)
         self.lbl_crisis_log.setText(f"[Elektrik Kesintisi] {report.summary}")
         QMessageBox.information(self, "Kesinti Simülasyonu", report.summary)
+
+    def _refresh_photo_list(self) -> None:
+        self.lst_photos.clear()
+        while self.thumb_layout.count() > 0:
+            item = self.thumb_layout.takeAt(0)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        for idx, p in enumerate(self._product_photos, start=1):
+            self.lst_photos.addItem(f"{idx}. {p.name}  ({p})")
+
+            card = QFrame()
+            card.setObjectName("KpiCard")
+            card.setFixedWidth(126)
+            col = QVBoxLayout(card)
+            col.setContentsMargins(6, 6, 6, 6)
+            col.setSpacing(3)
+
+            img_lbl = QLabel()
+            img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pixmap = QPixmap(str(p))
+            if not pixmap.isNull():
+                img_lbl.setPixmap(
+                    pixmap.scaled(
+                        110,
+                        70,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+            else:
+                img_lbl.setText("Önizleme yok")
+            name_lbl = QLabel(p.name[:16])
+            name_lbl.setObjectName("MutedHint")
+            name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            col.addWidget(img_lbl)
+            col.addWidget(name_lbl)
+            self.thumb_layout.addWidget(card)
+
+        self.thumb_layout.addStretch()
+
+    def _pick_photos(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Ürün Fotoğrafları Seç",
+            "",
+            "Görseller (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        if not files:
+            return
+        existing = set(self._product_photos)
+        for raw in files:
+            p = Path(raw)
+            if p not in existing:
+                self._product_photos.append(p)
+                existing.add(p)
+        self._refresh_photo_list()
+        self.lbl_photo_status.setText(f"Toplam {len(self._product_photos)} fotoğraf eklendi.")
+
+    def _remove_selected_photo(self) -> None:
+        row = self.lst_photos.currentRow()
+        if row < 0 or row >= len(self._product_photos):
+            return
+        self._product_photos.pop(row)
+        self._refresh_photo_list()
+        self.lbl_photo_status.setText(f"Toplam {len(self._product_photos)} fotoğraf kaldı.")
+
+    def _clear_photos(self) -> None:
+        self._product_photos.clear()
+        self._refresh_photo_list()
+        self.lbl_photo_status.setText("Fotoğraf listesi temizlendi.")
+        self.txt_analysis_result.clear()
+
+    def _open_camera_fallback(self) -> None:
+        QMessageBox.information(
+            self,
+            "Kamera Erişimi",
+            "Canlı kamera modülü bu sürümde opsiyoneldir. "
+            "Fotoğraf Ekle (Çoklu) ile istediğiniz kadar görsel seçebilirsiniz.",
+        )
+
+    def _analyze_selected_photos(self) -> None:
+        if not self._product_photos:
+            QMessageBox.information(
+                self,
+                "Fotoğraf Gerekli",
+                "Önce en az bir ürün fotoğrafı ekleyin.",
+            )
+            return
+        bundle = ProductPhotoBundle(photos=tuple(self._product_photos))
+        draft = analyze_product_photos(bundle)
+        hints_txt = ", ".join(draft.detected_hints) if draft.detected_hints else "Yok"
+        status_txt = ", ".join(draft.ocr_statuses)
+        summary = (
+            f"Fotoğraf: {draft.photo_count} | Kategori: {draft.category} | "
+            f"Güven: {draft.confidence} | İpuçları: {hints_txt}"
+        )
+        self.lbl_photo_status.setText(summary)
+        detail = (
+            f"Kategori: {draft.category}\n"
+            f"Güven: {draft.confidence}\n"
+            f"OCR Durumu: {status_txt}\n"
+            f"İpuçları: {hints_txt}\n"
+            f"Metin: {draft.raw_excerpt}"
+        )
+        self.txt_analysis_result.setPlainText(detail)
+        self._refresh_photo_list()
+        QMessageBox.information(self, "Fotoğraf Analiz Özeti", detail)
 
     def _handle_add_stock(self) -> None:
         product = self.inp_product.text().strip()
