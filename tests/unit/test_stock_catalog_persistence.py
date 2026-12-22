@@ -1,6 +1,8 @@
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -38,7 +40,7 @@ def test_add_stock_entry_creates_ledger_record() -> None:
         session.close()
 
 
-def test_persisted_catalog_roundtrip(tmp_path: Path, monkeypatch) -> None:
+def test_persisted_catalog_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     catalog_file = tmp_path / "barcode_catalog.json"
     monkeypatch.setattr(barcode_adapter, "_CATALOG_FILE", catalog_file)
 
