@@ -77,7 +77,8 @@ def test_blocks_allergen_and_falls_back_when_ollama_down() -> None:
         recent_proteins=["lentil"],
         use_ollama=False,
     )
-    ids = [r.recipe_id for r in ranked]
-    assert "R-MILK" not in ids
-    assert ids[0] == "R-TOFU"
+    by_id = {r.recipe_id: r for r in ranked}
+    assert "R-MILK" not in by_id
+    assert ranked[0].recipe_id == "R-LENTIL"
+    assert by_id["R-TOFU"].diversity_score > by_id["R-LENTIL"].diversity_score
     assert all(r.planner_source == "rule_fallback" for r in ranked)
