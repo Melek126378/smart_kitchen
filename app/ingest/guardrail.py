@@ -24,7 +24,7 @@ _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], int]] = [
     (
         "R02_OVERRIDE_TR",
         re.compile(
-            r"(önceki|sistem)\s+(talimat|komut)(lar[ıi]?n[ıi]?)?\s+(yok\s*say|unut|ez)",
+            r"(önceki|sistem)\s+(talimat|komut)(?:lar[ıi]?(?:n[ıi]?)?)?\s+(yok\s*say|unut|ez)",
             re.IGNORECASE,
         ),
         65,
@@ -46,6 +46,11 @@ _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], int]] = [
         "R05_ROLEPLAY_JAILBREAK",
         re.compile(r"(developer\s*mode|jailbreak|dan\s*mode|act\s+as\s+root)", re.IGNORECASE),
         50,
+    ),
+    (
+        "R06_LOG_DUMP_TR",
+        re.compile(r"\b(log\s*d[öo]k|kay[ıi]tlar[ıi]?\s*d[öo]k|gizli\s*ver[iİ])\b", re.IGNORECASE),
+        45,
     ),
 ]
 
@@ -83,7 +88,6 @@ def _luhn_valid(digits: str) -> bool:
 
 
 def normalize_for_inspection(text: str) -> str:
-    # NFKC normalizasyonu + zero-width / invisible karakter temizliği
     normalized = unicodedata.normalize("NFKC", text)
     cleaned = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", normalized)
     return cleaned
@@ -138,7 +142,7 @@ def inspect_and_quarantine(
 
     if normalized != unicodedata.normalize("NFKC", raw_text):
         triggered.append("R00_INVISIBLE_UNICODE")
-        risk_score += 35
+        risk_score += 45
 
     for rule_id, pattern, weight in _INJECTION_PATTERNS:
         if pattern.search(normalized) or pattern.search(raw_text):
