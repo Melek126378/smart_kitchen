@@ -48,7 +48,7 @@ def add_stock_entry(
 
         product = db.scalar(select(Product).where(Product.name == clean_name))
         if product is None:
-            product = Product(name=clean_name, default_unit=unit)
+            product = Product(name=clean_name)
             db.add(product)
             db.flush()
 
