@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 _Q4 = Decimal("0.0001")
 _Q2 = Decimal("0.01")
@@ -29,7 +29,8 @@ def compute_effective_remaining_days(
     else:
         hourly_decay = Decimal("0.060")
 
-    temp_factor = Decimal("1.0") + max(Decimal("0"), Decimal(str(ambient_temp_c - 20.0))) * Decimal("0.03")
+    temp_delta = max(Decimal("0"), Decimal(str(ambient_temp_c - 20.0)))
+        temp_factor = Decimal("1.0") + temp_delta * Decimal("0.03")
     lost_days = Decimal(max(0, outage_hours)) * hourly_decay * temp_factor
     remaining = base_remaining_days - lost_days
     if remaining < Decimal("0"):
