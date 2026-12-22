@@ -1,4 +1,6 @@
-﻿import sys
+from typing import Literal
+from typing import Literal
+import sys
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import Qt
@@ -176,7 +178,7 @@ class MainWindow(QMainWindow):
                 f"Tahmini bozulma: {snap.outage.estimated_spoilage_qty}",
             )
 
-    def _review_selected(self, decision: str) -> None:
+    def _review_selected(self, decision: Literal["approved", "rejected"]) -> None:
         row = self.tbl_quarantine.currentRow()
         if row < 0:
             QMessageBox.warning(self, "Seçim Gerekli", "Lütfen bir karantina satırı seçin.")
@@ -185,8 +187,7 @@ class MainWindow(QMainWindow):
         if id_item is None:
             return
         qid = int(id_item.text())
-        status_arg = "approved" if decision == "approved" else "rejected"
-        decide_quarantine(qid, decision=status_arg, note="UI inceleme")
+        decide_quarantine(qid, decision=decision, note="UI inceleme")
         self.reload_data()
 
 
