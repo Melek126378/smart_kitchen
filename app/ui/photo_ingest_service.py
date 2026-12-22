@@ -71,7 +71,10 @@ def _extract_expiry_iso(text: str) -> str | None:
 
 def _extract_lot_code(text: str) -> str:
     m = _LOT_RE.search(text)
-    return m.group(1).upper() if m else ""
+    if m:
+        return m.group(1).upper()
+    p_match = re.search(r"\b(P\d{5,10})\b", text)
+    return p_match.group(1).upper() if p_match else ""
 
 
 def _is_noisy_line(line: str) -> bool:

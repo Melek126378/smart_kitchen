@@ -15,3 +15,6 @@ build/
 *.egg-info/
 sample_data/golden_ocr/*.jpg
 sample_data/golden_ocr/*.png
+
+data/
+*.db.bak

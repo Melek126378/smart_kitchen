@@ -1,5 +1,6 @@
 import sys
 from decimal import Decimal
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -902,10 +903,15 @@ class MainWindow(QMainWindow):
             return
         qty = Decimal(str(self.inp_qty.value()))
         exp_iso = self.inp_exp.date().toString("yyyy-MM-dd")
+        effective_lot = lot
+        if not effective_lot:
+            barcode_tail = self._last_detected_barcode[-6:] if self._last_detected_barcode else ""
+            stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+            effective_lot = f"LOT-{barcode_tail}" if barcode_tail else f"AUTO-{stamp}"
         try:
             ledger_id = add_stock_entry(
                 product_name=product,
-                lot_code=lot,
+                lot_code=effective_lot,
                 quantity=qty,
                 expires_on_iso=exp_iso,
             )
