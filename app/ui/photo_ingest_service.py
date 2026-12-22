@@ -27,7 +27,11 @@ class PhotoAnalysisDraft:
     summary_text: str
 
 
-_DATE_DOT_RE = re.compile(r"\b(\d{2})[./-](\d{2})[./-](\d{4})\b")
+_DATE_DOT_RE = re.compile(r"\b(\d{2})[./-](\d{2})[./-](\d{2,4})\b")
+_DATE_SPACED_RE = re.compile(
+    r"\b(?:stt|skt|tett)[:\s]*(\d{2})\s+(\d{2})\s+(\d{2,4})\b",
+    re.IGNORECASE,
+)
 _DATE_ISO_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _LOT_RE = re.compile(
     r"\b(?:lot|parti|batch|cesit\s*no|çeşit\s*no)[:\s#-]*([A-Z0-9-]{2,20})\b",
@@ -40,6 +44,15 @@ def _extract_expiry_iso(text: str) -> str | None:
     iso_m = _DATE_ISO_RE.search(text)
     if iso_m:
         y, m, d = int(iso_m.group(1)), int(iso_m.group(2)), int(iso_m.group(3))
+        try:
+            return date(y, m, d).isoformat()
+        except ValueError:
+            return None
+
+    spaced_m = _DATE_SPACED_RE.search(text)
+    if spaced_m:
+        d, m, y = int(spaced_m.group(1)), int(spaced_m.group(2)), int(spaced_m.group(3))
+        y = 2000 + y if y < 100 else y
         try:
             return date(y, m, d).isoformat()
         except ValueError:
@@ -69,7 +82,9 @@ def _is_noisy_line(line: str) -> bool:
 
 
 def _extract_product_name(merged_ocr: str, fallback_stem: str, category: str) -> str:
-    skip_prefixes = ("skt", "tett", "lot", "parti", "içindekiler", "alerjen", "cesit", "çeşit")
+    skip_prefixes = (
+        "stt", "skt", "tett", "lot", "parti", "içindekiler", "alerjen", "cesit", "çeşit"
+    )
     for raw in merged_ocr.splitlines():
         cleaned = raw.strip()
         if cleaned.startswith("[Foto "):
@@ -133,7 +148,8 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     lot_code = _extract_lot_code(merged_ocr)
     product_name = _extract_product_name(merged_ocr, first_stem, category)
 
-    if expiry_iso or any(k in combined_for_guess for k in ("skt", "son tüketim", "tett", "exp")):
+    expiry_keys = ("stt", "skt", "son tüketim", "tett", "exp")
+    if expiry_iso or any(k in combined_for_guess for k in expiry_keys):
         hints.append("SKT/TETT")
     if any(k in combined_for_guess for k in ("alerjen", "içindekiler", "laktoz", "gluten")):
         hints.append("İçindekiler/Alerjen")
