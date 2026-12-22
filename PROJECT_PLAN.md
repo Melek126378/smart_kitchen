@@ -1,28 +1,22 @@
-# Akilli Mutfak (smart_kitchen) - Guncel Plan (v0.1.0 -> v0.2.0)
+﻿# Smart Kitchen — Proje Planı ve Güncel Durum (2026-12-22)
 
-> Bu plan, ilk 14 gunluk taslagin mevcut repodaki v0.1.0 mimarisiyle uyarlanmis ve butunluk/guvenlik eksikleri giderilmis halidir.
+## Tamamlanan Adımlar
+- **Stok defteri kayıt akışı (`app/ui/stock_entry_service.py`):** Geçersiz `default_unit` argümanı kaldırıldı, yeni `Product` kayıtları için deterministik `sku` üretimi eklendi ve `if product is None:` kapsamındaki `slug` girinti/kapsam hatası giderildi.
+- **Doğrudan servis doğrulaması:** `add_stock_entry` çağrısı `ledger_id = 1` üretiyor.
+- **Birim testleri (`tests/unit/test_stock_catalog_persistence.py`):** Defter kaydı ve `barcode_catalog.json` okuma/yazma gidiş-dönüş testleri eklendi; `mypy` için `MonkeyPatch` tip açıklaması tamamlandı.
+- **Kalite kapısı:** `mypy` (44 dosya) hatasız, `pytest` (29/29) başarılı.
 
-## 1. Mimari Ilkeler
-- **LLM dogrudan DB'ye yazmaz:** Tum stok mutasyonlari append-only `stock_ledger` (SHA-256 zincir) ve `rebuild_all_projections` / artimli projeksiyon hattindan gecer.
-- **Fail-Closed Guvenlik:** Eksik, bayat veya dusuk guvenli kurallarda `allow` yerine guvenli blok/belirsiz karar uretilir.
-- **Karantina Oncelikli Alim:** PII maskeleme ve prompt-injection filtrelerinden gecemeyen girdiler `quarantine_queue` uzerinden insan onayina duser.
-- **Kapsam Gercekciligi:** OpenCV/EasyOCR/Tesseract hatti cekirdek karar motorunu kilitlememesi icin opsiyonel (`[ocr]`) faz olarak ele alinir.
+## Son Commit'ler
+- `c44e2c1` — `fix(ui): add lot fallback, catalog persistence, and datetime imports`
+- `e7d1c01` — `fix(stock): remove invalid default_unit kwarg from Product constructor`
+- `d1b3caf` — `fix(stock): generate deterministic sku for new Product records`
+- `cda8bf4` — `fix(stock): repair indentation in stock_entry_service.py`
+- `7de70c6` — `style(stock): remove redundant utf-8 arg in encode`
+- `c730109` — `test(stock): add unit tests for ledger entry and barcode catalog persistence`
+- `61f0933` — `test(stock): add MonkeyPatch type annotation for mypy`
 
-## 2. Tamamlanan / Aktif Durum (v0.1.0 + v0.2.0 Adim 1)
-- Append-only ledger, idempotency, hash zinciri dogrulama ve `CurrentStockProjection` yeniden insasi.
-- Fail-closed alerjen + ilac-gida motoru ve `quarantine_queue` onay/red akisi.
-- Alembic semasi (`env.py`, `alembic.ini`, `mvp_schema` revizyonu) ve E2E smoke testleri.
-- `unit_converter` (kutle/hacim/yogunluk) ve `LotLineage` + dongu korumali `get_impacted_lots`.
-- PySide6 ana pencere, karantina inceleme aksiyonu ve QtCharts israf/cesitlilik grafikleri.
-
-## 3. Siradaki Adimlar (v0.2.0)
-1. **5 Mekanizmali Tarif Cesitliligi ve Ollama Dogrulamasi (Aktif Adim):**
-   - `app/recipes/diversity.py`: 14 gunluk tekrar cezasi, mutfak/teknik rotasyonu, ikame grafi, FEFO + kesif dengesi ve damak hafizasi.
-   - `app/recipes/ollama_adapter.py`: Pydantic v2 sema, stok kontrolu, guvenlik filtresi ve `rule_fallback`.
-2. **Canli Kriz Paneli ve Demo Verisi:**
-   - Tek tikla *Bozuk Parti Enjekte Et*, *Hileli Fis Yukle* ve *6 Saat Elektrik Kesintisi* aksiyonlari.
-   - `sample_data/` altinda tekrarlanabilir senaryo verileri.
-3. **Kalicilik, CI ve Opsiyonel OCR:**
-   - `recipe_history` ve `flavor_profiles` tablolarinin DB'ye alinmasi.
-   - Alembic `upgrade head -> downgrade base -> upgrade head`, `.gitattributes` ve `ruff`/`mypy`/`pytest` CI kapisi.
-   - Opsiyonel goruntu/OCR adaptoru.
+## Devam Eden / Sıradaki İşler
+1. **Stoktan düşme / silme aksiyonu:** Append-only defter bütünlüğünü koruyarak seçili ürünü `consume`/`spoilage` hareketiyle düşen `remove_stock_entry` aksiyonunu `main_window.py` arayüzüne bağlamak.
+2. **Dolaptaki Güncel Stok görünümü:** Pencere yüksekliğini ve stok tablosunun minimum yüksekliğini/kaydırmasını satırlar kesilmeyecek şekilde ayarlamak.
+3. **Dot-matrix SKT kontrolü:** Nokta-matris `STT` baskısı OCR'da yakalanmadığında kayıt öncesi tarih alanını (`24.03.2027`) manuel doğrulamak.
+4. **Canlı katalog teyidi:** Arayüzden **Deftere Ekle** sonrası `data/barcode_catalog.json` içinde `8682214709058` kaydının oluştuğunu ve `git status -s` ile repoya istenmeyen dosya girmediğini kontrol etmek.
