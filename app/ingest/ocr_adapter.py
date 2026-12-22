@@ -1,23 +1,3 @@
-from pathlib import Path
-def _configure_tesseract_cmd() -> None:
-    import os
-    import shutil
-    import pytesseract
-
-    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
-    candidates = [
-        Path(env_cmd) if env_cmd else None,
-        Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
-        Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
-    ]
-    for candidate in candidates:
-        if candidate is not None and candidate.exists():
-            pytesseract.pytesseract.tesseract_cmd = str(candidate)
-            return
-    which_cmd = shutil.which("tesseract")
-    if which_cmd:
-        pytesseract.pytesseract.tesseract_cmd = which_cmd
-
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -38,6 +18,30 @@ def _try_import(module_name: str) -> Any | None:
         return import_module(module_name)
     except ImportError:
         return None
+
+
+def _resolve_tesseract_cmd() -> str | None:
+    import os
+    import shutil
+
+    env_cmd = os.environ.get("TESSERACT_CMD", "").strip()
+    for candidate in (
+        Path(env_cmd) if env_cmd else None,
+        Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
+        Path(r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"),
+    ):
+        if candidate is not None and candidate.exists():
+            return str(candidate)
+    return shutil.which("tesseract")
+
+
+def _apply_tesseract_cmd(pytesseract_mod: object) -> None:
+    cmd = _resolve_tesseract_cmd()
+    if not cmd:
+        return
+    inner = getattr(pytesseract_mod, "pytesseract", None)
+    if inner is not None and hasattr(inner, "tesseract_cmd"):
+        inner.tesseract_cmd = cmd
 
 
 def extract_receipt_text_optional(
