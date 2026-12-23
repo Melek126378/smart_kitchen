@@ -58,6 +58,37 @@ def expiry_status(expires_on: date | None, today: date) -> tuple[str, str]:
     return (f"{days} gün kaldı", "soon" if days <= _EXPIRING_DAYS else "ok")
 
 
+def freshness_percent(expires_on: date | None, today: date) -> int:
+    """Tazelik çubuğu: 30 gün ve üzeri dolu, son gün neredeyse boş."""
+    if expires_on is None:
+        return 100
+    days = (expires_on - today).days
+    return max(4, min(100, round(days * 100 / 30)))
+
+
+def fridge_headline(rows: list[StockRow], recipe_count: int, today: date) -> tuple[str, str]:
+    """Dolabım ekranının üstündeki başlık ve açıklama."""
+    if not rows:
+        return (
+            "Dolabınız sizi bekliyor",
+            "İlk ürünü ekleyin; tarihini takip edip tarif önerelim.",
+        )
+    recipes = f"{recipe_count} tarif hazır." if recipe_count else "Henüz uyan tarif yok."
+    expired = [row for row in rows if expiry_status(row.expires_on, today)[1] == "expired"]
+    soon = [row for row in rows if expiry_status(row.expires_on, today)[1] == "soon"]
+    if expired:
+        return (
+            f"{len(expired)} ürünün tarihi geçmiş",
+            f"Önce {expired[0].product_name} ürününü kontrol edin. {recipes}",
+        )
+    if soon:
+        return (
+            f"Önce bunu değerlendirin: {soon[0].product_name}",
+            f"{len(soon)} ürünün tarihi yaklaşıyor. {recipes}",
+        )
+    return ("Dolabınız iyi durumda", f"{len(rows)} ürün var, acele eden yok. {recipes}")
+
+
 def load_dashboard_snapshot(
     *,
     session: Session | None = None,
@@ -147,6 +178,7 @@ def load_dashboard_snapshot(
             as_of=now,
             use_ollama=use_ollama,
             expiring_tokens=expiring,
+            limit=8,
         )
         recipes = [recipe for recipe in recipes if recipe.available]
 

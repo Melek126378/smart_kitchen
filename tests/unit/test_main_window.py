@@ -7,13 +7,17 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.ingredients import INGREDIENTS
 from app.db.base import Base
-from app.ui import dashboard_service, household_service, main_window, stock_entry_service
+from app.ui import art, dashboard_service, household_service, main_window, stock_entry_service
+from app.ui.widgets import ProductCard
 
 
 class _FakeMessageBox:
@@ -133,3 +137,40 @@ def test_theme_applies() -> None:
     assert isinstance(app, QApplication)
     main_window.apply_theme(app)
     assert app.palette().color(QPalette.ColorRole.Window).name() == "#f6f2ea"
+
+
+def test_card_actions_and_headline(window: main_window.MainWindow) -> None:
+    assert window.lbl_hero_title.text() == "Dolabınız sizi bekliyor"
+    window.inp_product.setText("Bulgur")
+    window.inp_qty.setValue(500)
+    window.inp_unit.setCurrentText("g")
+    window._handle_add_stock()
+    assert window.card_grid.visible_count == 1
+    assert window.lbl_hero_title.text() == "Dolabınız iyi durumda"
+
+    card = window.card_grid.findChild(ProductCard)
+    assert isinstance(card, ProductCard)
+    next(b for b in card.findChildren(QPushButton) if b.text() == "Tüket").click()
+    quantity = window.tbl_stock.item(0, 1)
+    assert quantity is not None and quantity.text() == "300 g"
+
+    window.inp_search.setText("yok böyle ürün")
+    assert window.card_grid.visible_count == 0
+
+
+def test_every_page_and_view_opens(window: main_window.MainWindow) -> None:
+    for page in range(window.stack.count()):
+        window._set_active_tab(page)
+        assert window.stack.currentIndex() == page
+    window._set_stock_view(False)
+    window._set_stock_view(True)
+
+
+def test_figures_are_valid_and_match_products() -> None:
+    for body in art.FIGURES.values():
+        assert QSvgRenderer(QByteArray(art.svg_document(body, 48, 48))).isValid()
+    assert set(art._TOKEN_FIGURES) == set(INGREDIENTS)
+    assert set(art._TOKEN_FIGURES.values()) <= set(art.FIGURES)
+    assert art.figure_for_product("Yayla Osmancık Pirinç") == "sack"
+    assert art.figure_for_product("Bizim Vatan Tatlı Ketçap") == "ketchup"
+    assert art.figure_for_product("Bilinmeyen Şey") == "jar"

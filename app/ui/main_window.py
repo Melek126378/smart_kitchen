@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -41,6 +41,7 @@ from app.ingest.barcode_adapter import (
     save_catalog_entry,
 )
 from app.recipes.engine import RankedRecipe
+from app.ui.art import Figure, FridgeFigure, figure_for_token, figure_icon
 from app.ui.camera_dialog import CameraCaptureDialog
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
@@ -52,6 +53,7 @@ from app.ui.dashboard_service import (
     StockRow,
     decide_quarantine,
     expiry_status,
+    fridge_headline,
     load_dashboard_snapshot,
 )
 from app.ui.household_service import load_household_allergens, save_household_allergens
@@ -60,6 +62,7 @@ from app.ui.photo_ingest_service import (
     analyze_product_photos,
 )
 from app.ui.stock_entry_service import add_stock_entry, format_quantity, remove_stock_entry
+from app.ui.widgets import CardGrid, ProductCard
 
 APP_QSS = """
 QMainWindow, QWidget#RootCanvas {
@@ -116,11 +119,6 @@ QPushButton {
 }
 QPushButton:hover {
     background-color: #E5DEC9;
-}
-QPushButton[nav="true"][active="true"] {
-    background-color: #3E634D;
-    color: #FFFDF9;
-    border: 1px solid #3E634D;
 }
 QPushButton[tone="primary"] {
     background-color: #3E634D;
@@ -219,7 +217,113 @@ QLabel[chip="warn"] {
     background-color: #FBE8C8;
     color: #7A4A12;
 }
+QFrame#Sidebar {
+    background-color: #2F4A3A;
+    border: none;
+}
+QFrame#Sidebar QLabel {
+    color: #E6EEE8;
+}
+QLabel#SideTitle {
+    font-size: 17px;
+    font-weight: 700;
+}
+QLabel#SideHint {
+    font-size: 12px;
+}
+QFrame#Sidebar QPushButton {
+    background-color: transparent;
+    color: #E6EEE8;
+    border: none;
+    border-radius: 9px;
+    padding: 10px 12px;
+    text-align: left;
+    font-size: 14px;
+}
+QFrame#Sidebar QPushButton:hover {
+    background-color: #3A5946;
+}
+QFrame#Sidebar QPushButton[active="true"] {
+    background-color: #4A7059;
+    color: #FFFFFF;
+}
+QFrame#Hero {
+    background-color: #DCE8DF;
+    border: none;
+    border-radius: 16px;
+}
+QLabel#HeroTitle {
+    font-size: 24px;
+    font-weight: 700;
+    color: #26382C;
+}
+QLabel#HeroText {
+    font-size: 14px;
+    color: #3F5546;
+}
+QFrame#ProductCard {
+    background-color: #FFFDF9;
+    border: 1px solid #DFD7C8;
+    border-radius: 14px;
+}
+QFrame#ProductCard:hover {
+    border: 1px solid #8FAE9A;
+}
+QLabel#CardName {
+    font-size: 14px;
+    font-weight: 700;
+    color: #26382C;
+}
+QLabel#CardQuantity {
+    font-size: 13px;
+    font-weight: 600;
+    color: #4F5C52;
+}
+QLabel#CardStatus {
+    font-size: 12px;
+    font-weight: 600;
+    color: #2D4737;
+}
+QLabel#CardStatus[level="soon"] {
+    color: #7A4A12;
+}
+QLabel#CardStatus[level="expired"] {
+    color: #7A2A23;
+}
+QPushButton[compact="true"] {
+    padding: 6px 6px;
+    font-size: 12px;
+}
+QPushButton[segment="true"][active="true"] {
+    background-color: #DCE8DF;
+    border: 1px solid #8FAE9A;
+}
+QProgressBar {
+    background-color: #EFE9DD;
+    border: none;
+    border-radius: 3px;
+}
+QProgressBar::chunk {
+    background-color: #3E634D;
+    border-radius: 3px;
+}
+QProgressBar[level="soon"]::chunk {
+    background-color: #C46D3B;
+}
+QProgressBar[level="expired"]::chunk {
+    background-color: #9E3B33;
+}
 """
+
+(
+    _PAGE_FRIDGE,
+    _PAGE_ADD,
+    _PAGE_RECIPES,
+    _PAGE_SUMMARY,
+    _PAGE_SETTINGS,
+    _PAGE_SECURITY,
+    _PAGE_DEMO,
+) = range(7)
 
 _STOCK_ROW_HEIGHT = 36
 _STATUS_COLORS = {"expired": ("#F6D9D5", "#7A2A23"), "soon": ("#FBE8C8", "#7A4A12")}
@@ -229,7 +333,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Akıllı Mutfak Defteri")
-        self.resize(1180, 740)
+        self.setWindowIcon(figure_icon("pot"))
+        self.resize(1200, 760)
         self.setMinimumSize(960, 600)
         self._snapshot: DashboardSnapshot | None = None
         self._product_photos: list[Path] = []
@@ -237,59 +342,77 @@ class MainWindow(QMainWindow):
         self._expiry_needs_check = False
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
+        self._hero_target = _PAGE_ADD
+        self._show_cards = True
 
         root = QWidget(self)
         root.setObjectName("RootCanvas")
         self.setCentralWidget(root)
         self.setStyleSheet(APP_QSS)
 
-        shell = QVBoxLayout(root)
-        shell.setContentsMargins(20, 18, 20, 18)
-        shell.setSpacing(14)
+        shell = QHBoxLayout(root)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        shell.addWidget(self._build_sidebar())
 
-        shell.addWidget(self._build_header())
-        shell.addWidget(self._build_nav_bar())
-
+        # Sıra _PAGE_* sabitleriyle aynı olmalı
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_fridge_page())
         self.stack.addWidget(self._build_add_page())
+        self.stack.addWidget(self._build_recipes_page())
         self.stack.addWidget(self._build_overview_page())
+        self.stack.addWidget(self._build_settings_page())
         self.stack.addWidget(self._build_security_page())
         self.stack.addWidget(self._build_crisis_page())
-        self.stack.addWidget(self._build_settings_page())
-        shell.addWidget(self.stack, stretch=1)
+        content = QVBoxLayout()
+        content.setContentsMargins(20, 18, 16, 18)
+        content.addWidget(self.stack)
+        shell.addLayout(content, stretch=1)
 
-        self._set_active_tab(0)
+        self._set_active_tab(_PAGE_FRIDGE)
         self.reload_data()
 
-    def _build_header(self) -> QFrame:
-        frame = QFrame()
-        frame.setObjectName("HeroHeader")
-        row = QHBoxLayout(frame)
-        row.setContentsMargins(18, 14, 18, 14)
+    def _build_sidebar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("Sidebar")
+        bar.setFixedWidth(196)
+        lay = QVBoxLayout(bar)
+        lay.setContentsMargins(12, 18, 12, 16)
+        lay.setSpacing(4)
 
-        text_col = QVBoxLayout()
-        text_col.setSpacing(2)
-        title = QLabel("Akıllı Mutfak Defteri")
-        title.setObjectName("BrandTitle")
-        sub = QLabel(
-            "Dolabında ne var, neyin tarihi yaklaşıyor ve bugün ne pişirebilirsin?"
-        )
-        sub.setObjectName("BrandSub")
-        text_col.addWidget(title)
-        text_col.addWidget(sub)
-        row.addLayout(text_col, stretch=1)
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        brand.addWidget(Figure("pot", 46))
+        title = QLabel("Akıllı\nMutfak")
+        title.setObjectName("SideTitle")
+        brand.addWidget(title, stretch=1)
+        lay.addLayout(brand)
+        lay.addSpacing(16)
 
-        self.lbl_household = QLabel("Hane: Yükleniyor...")
-        self.lbl_household.setStyleSheet(
-            "background:#EAF0EC; color:#2D4737; padding:6px 12px; "
-            "border-radius:999px; font-weight:600;"
+        entries = (
+            ("Dolabım", "nav_fridge", _PAGE_FRIDGE),
+            ("Ürün Ekle", "nav_camera", _PAGE_ADD),
+            ("Tarifler", "nav_recipes", _PAGE_RECIPES),
+            ("Özet", "nav_summary", _PAGE_SUMMARY),
+            ("Ayarlar", "nav_settings", _PAGE_SETTINGS),
         )
+        for text, icon, page in entries:
+            button = QPushButton(f"  {text}")
+            button.setIcon(figure_icon(icon))
+            button.setIconSize(QSize(22, 22))
+            button.clicked.connect(lambda _checked=False, i=page: self._set_active_tab(i))
+            lay.addWidget(button)
+            self._nav_buttons.append(button)
+        lay.addStretch()
+
+        self.lbl_household = QLabel()
+        self.lbl_household.setObjectName("SideHint")
+        self.lbl_household.setContentsMargins(12, 0, 0, 0)
+        lay.addWidget(self.lbl_household)
         self.btn_refresh = QPushButton("Verileri Yenile")
-        self.btn_refresh.clicked.connect(self.reload_data)
-        row.addWidget(self.lbl_household)
-        row.addWidget(self.btn_refresh)
-        return frame
+        self.btn_refresh.clicked.connect(lambda: self.reload_data())
+        lay.addWidget(self.btn_refresh)
+        return bar
 
     def _build_kpi_strip(self) -> QFrame:
         wrapper = QFrame()
@@ -342,36 +465,18 @@ class MainWindow(QMainWindow):
             val_lbl.setText(value)
         sub_label.setText(sub)
 
-    def _build_nav_bar(self) -> QFrame:
-        bar = QFrame()
-        bar.setObjectName("Banner")
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(10, 8, 10, 8)
-        row.setSpacing(8)
-
-        labels = [
-            "Dolabım",
-            "Ürün Ekle",
-            "Genel Bakış",
-            "Şüpheli Girdiler",
-            "Demo",
-            "Ayarlar",
-        ]
-        for idx, text in enumerate(labels):
-            btn = QPushButton(text)
-            btn.setProperty("nav", "true")
-            btn.clicked.connect(lambda _checked=False, i=idx: self._set_active_tab(i))
-            row.addWidget(btn)
-            self._nav_buttons.append(btn)
-        row.addStretch()
-        return bar
-
     def _set_active_tab(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
+        # Şüpheli girdiler ve demo, Ayarlar'ın alt sayfalarıdır
+        highlighted = min(index, _PAGE_SETTINGS)
         for i, btn in enumerate(self._nav_buttons):
-            btn.setProperty("active", "true" if i == index else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+            self._set_active(btn, i == highlighted)
+
+    @staticmethod
+    def _set_active(button: QPushButton, active: bool) -> None:
+        button.setProperty("active", "true" if active else "false")
+        button.style().unpolish(button)
+        button.style().polish(button)
 
     def _build_overview_page(self) -> QWidget:
         scroll = QScrollArea()
@@ -438,31 +543,70 @@ class MainWindow(QMainWindow):
         scroll.setWidget(page)
         return scroll, layout
 
+    def _build_hero(self) -> QFrame:
+        hero = QFrame()
+        hero.setObjectName("Hero")
+        row = QHBoxLayout(hero)
+        row.setContentsMargins(24, 14, 24, 14)
+        row.setSpacing(20)
+
+        text = QVBoxLayout()
+        text.setSpacing(6)
+        text.addStretch()
+        self.lbl_hero_title = QLabel()
+        self.lbl_hero_title.setObjectName("HeroTitle")
+        self.lbl_hero_title.setWordWrap(True)
+        self.lbl_hero_text = QLabel()
+        self.lbl_hero_text.setObjectName("HeroText")
+        self.lbl_hero_text.setWordWrap(True)
+        self.btn_hero = QPushButton()
+        self.btn_hero.setProperty("tone", "primary")
+        self.btn_hero.clicked.connect(lambda: self._set_active_tab(self._hero_target))
+        text.addWidget(self.lbl_hero_title)
+        text.addWidget(self.lbl_hero_text)
+        text.addSpacing(6)
+        text.addWidget(self.btn_hero, alignment=Qt.AlignmentFlag.AlignLeft)
+        text.addStretch()
+        row.addLayout(text, stretch=1)
+
+        self.fridge_figure = FridgeFigure()
+        row.addWidget(self.fridge_figure)
+        return hero
+
     def _build_fridge_page(self) -> QWidget:
         scroll, layout = self._scroll_page()
+        layout.addWidget(self._build_hero())
 
-        card = QFrame()
-        card.setObjectName("Card")
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(16, 14, 16, 14)
-
-        top = QHBoxLayout()
-        top.addWidget(
-            self._section_label("Dolabım", "Tarihi en yakın olan üstte. Düşmek için satır seçin."),
-            stretch=1,
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        tools.addWidget(
+            self._section_label("Dolabım", "Tarihi en yakın olan önce gelir."), stretch=1
         )
         self.inp_search = QLineEdit()
         self.inp_search.setPlaceholderText("Ürün ara")
         self.inp_search.setClearButtonEnabled(True)
         self.inp_search.setFixedWidth(220)
         self.inp_search.textChanged.connect(self._filter_stock)
-        top.addWidget(self.inp_search)
-        lay.addLayout(top)
+        tools.addWidget(self.inp_search)
+        self.btn_cards = QPushButton("Kartlar")
+        self.btn_list = QPushButton("Liste")
+        for button, cards in ((self.btn_cards, True), (self.btn_list, False)):
+            button.setProperty("segment", "true")
+            button.clicked.connect(lambda _checked=False, c=cards: self._set_stock_view(c))
+            tools.addWidget(button)
+        layout.addLayout(tools)
 
-        self.lbl_expiry_summary = QLabel()
-        self.lbl_expiry_summary.setProperty("chip", "warn")
-        lay.addWidget(self.lbl_expiry_summary, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.lbl_stock_empty = QLabel()
+        self.lbl_stock_empty.setObjectName("EmptyState")
+        self.lbl_stock_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.lbl_stock_empty)
 
+        self.card_grid = CardGrid()
+        layout.addWidget(self.card_grid)
+
+        self.list_box = QWidget()
+        list_lay = QVBoxLayout(self.list_box)
+        list_lay.setContentsMargins(0, 0, 0, 0)
         self.tbl_stock = self._make_table(
             ["Ürün", "Miktar", "Son Tüketim", "Durum", "Parti Kodu"]
         )
@@ -472,12 +616,7 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.tbl_stock.verticalHeader().setDefaultSectionSize(_STOCK_ROW_HEIGHT)
         self.tbl_stock.itemSelectionChanged.connect(self._update_stock_buttons)
-        lay.addWidget(self.tbl_stock)
-
-        self.lbl_stock_empty = QLabel("Dolap boş. İlk ürünü \"Ürün Ekle\" sekmesinden ekleyin.")
-        self.lbl_stock_empty.setObjectName("EmptyState")
-        self.lbl_stock_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.lbl_stock_empty)
+        list_lay.addWidget(self.tbl_stock)
 
         actions = QHBoxLayout()
         self.btn_consume = QPushButton("Tüket")
@@ -489,10 +628,32 @@ class MainWindow(QMainWindow):
         actions.addWidget(self.btn_consume)
         actions.addWidget(self.btn_spoiled)
         actions.addStretch()
-        lay.addLayout(actions)
-        self._update_stock_buttons()
+        list_lay.addLayout(actions)
+        layout.addWidget(self.list_box)
+        layout.addStretch()
 
-        layout.addWidget(card)
+        self._update_stock_buttons()
+        self._set_stock_view(True)
+        return scroll
+
+    def _set_stock_view(self, cards: bool) -> None:
+        self._show_cards = cards
+        self._set_active(self.btn_cards, cards)
+        self._set_active(self.btn_list, not cards)
+        self._sync_stock_view()
+
+    def _sync_stock_view(self) -> None:
+        rows = self._snapshot.stock_rows if self._snapshot is not None else []
+        found = self.card_grid.visible_count
+        self.lbl_stock_empty.setText(
+            "Aradığınız ürün dolapta yok." if rows else "Burada ürün kartlarınız görünecek."
+        )
+        self.lbl_stock_empty.setVisible(found == 0)
+        self.card_grid.setVisible(self._show_cards and found > 0)
+        self.list_box.setVisible(not self._show_cards and found > 0)
+
+    def _build_recipes_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
         layout.addWidget(self._build_recipe_card())
         layout.addStretch()
         return scroll
@@ -530,6 +691,8 @@ class MainWindow(QMainWindow):
         lay.setSpacing(4)
 
         top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(Figure(figure_for_token((*recipe.available, *recipe.missing)[0]), 44))
         title = QLabel(recipe.title)
         title.setObjectName("RecipeTitle")
         title.setWordWrap(True)
@@ -577,10 +740,8 @@ class MainWindow(QMainWindow):
         today = date.today()
         self.tbl_stock.clearSelection()
         self.tbl_stock.setRowCount(len(rows))
-        attention = 0
         for r_idx, stock in enumerate(rows):
             status, level = expiry_status(stock.expires_on, today)
-            attention += level != "ok"
             cells = (
                 stock.product_name,
                 f"{format_quantity(stock.quantity)} {stock.unit}",
@@ -596,15 +757,31 @@ class MainWindow(QMainWindow):
                     item.setForeground(QColor(foreground))
                 self.tbl_stock.setItem(r_idx, c_idx, item)
 
-        self.lbl_expiry_summary.setText(f"{attention} ürünün tarihi geçti veya yaklaşıyor")
-        self.lbl_expiry_summary.setVisible(attention > 0)
-        self.lbl_stock_empty.setVisible(not rows)
-        self.tbl_stock.setVisible(bool(rows))
+        title, detail = fridge_headline(rows, len(self._recipes()), today)
+        self.lbl_hero_title.setText(title)
+        self.lbl_hero_text.setText(detail)
+        self._hero_target = _PAGE_RECIPES if self._recipes() else _PAGE_ADD
+        self.btn_hero.setText("Tariflere Bak" if self._recipes() else "Ürün Ekle")
+        self.fridge_figure.set_products([stock.product_name for stock in rows])
+        self.card_grid.set_cards(
+            [
+                ProductCard(
+                    stock,
+                    today,
+                    lambda chosen: self._remove_stock(chosen, "consume"),
+                    lambda chosen: self._remove_stock(chosen, "spoilage"),
+                )
+                for stock in rows
+            ]
+        )
         shown = min(max(len(rows), 3), 10)
         header_height = max(self.tbl_stock.horizontalHeader().sizeHint().height(), 36)
         self.tbl_stock.setFixedHeight(header_height + shown * _STOCK_ROW_HEIGHT + 6)
         self._filter_stock(self.inp_search.text())
         self._update_stock_buttons()
+
+    def _recipes(self) -> list[RankedRecipe]:
+        return self._snapshot.recipes if self._snapshot is not None else []
 
     def _filter_stock(self, text: str) -> None:
         needle = fold_tr(text.strip())
@@ -613,6 +790,8 @@ class MainWindow(QMainWindow):
             item = self.tbl_stock.item(row, 0)
             name = fold_tr(item.text()) if item is not None else ""
             self.tbl_stock.setRowHidden(row, needle not in name)
+        self.card_grid.set_filter(needle)
+        self._sync_stock_view()
 
     def _update_stock_buttons(self) -> None:
         selected = self._selected_stock() is not None
@@ -772,6 +951,21 @@ class MainWindow(QMainWindow):
         self.btn_save_settings.clicked.connect(self._save_settings)
         lay.addWidget(self.btn_save_settings, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(card)
+
+        tools_card = QFrame()
+        tools_card.setObjectName("Card")
+        tools_lay = QVBoxLayout(tools_card)
+        tools_lay.addWidget(
+            self._section_label("Diğer ekranlar", "Günlük kullanımda gerekmeyen araçlar.")
+        )
+        tools_row = QHBoxLayout()
+        for text, target in (("Şüpheli Girdiler", _PAGE_SECURITY), ("Demo", _PAGE_DEMO)):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _checked=False, i=target: self._set_active_tab(i))
+            tools_row.addWidget(button)
+        tools_row.addStretch()
+        tools_lay.addLayout(tools_row)
+        layout.addWidget(tools_card)
         layout.addStretch()
         return page
 
@@ -1279,11 +1473,14 @@ class MainWindow(QMainWindow):
         return rows[row] if 0 <= row < len(rows) else None
 
     def _remove_selected_stock(self, reason: Literal["consume", "spoilage"]) -> None:
-        title = "Tüket" if reason == "consume" else "Bozuldu"
         stock = self._selected_stock()
         if stock is None:
             QMessageBox.warning(self, "Seçim Gerekli", "Önce listeden bir ürün seçin.")
             return
+        self._remove_stock(stock, reason)
+
+    def _remove_stock(self, stock: StockRow, reason: Literal["consume", "spoilage"]) -> None:
+        title = "Tüket" if reason == "consume" else "Bozuldu"
         available = float(stock.quantity)
         value, accepted = QInputDialog.getDouble(
             self,
