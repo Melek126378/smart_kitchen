@@ -20,6 +20,7 @@ from app.core.ingredients import INGREDIENTS
 from app.db.base import Base
 from app.ui import (
     art,
+    cooking_service,
     dashboard_service,
     household_service,
     label_reader,
@@ -28,6 +29,7 @@ from app.ui import (
     summary_service,
 )
 from app.ui.photo_ingest_service import ProductPhotoBundle, analyze_product_photos
+from app.ui.recipe_dialogs import CookDialog, RecipeDialog
 from app.ui.widgets import CorrectionDialog, ProductCard
 
 
@@ -64,6 +66,7 @@ def window(
     monkeypatch.setattr(stock_entry_service, "SessionLocal", factory)
     monkeypatch.setattr(household_service, "SessionLocal", factory)
     monkeypatch.setattr(summary_service, "SessionLocal", factory)
+    monkeypatch.setattr(cooking_service, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -269,3 +272,27 @@ def test_usage_summary_ignores_undone_removals(window: main_window.MainWindow) -
     assert usage.most_spoiled == (("Süt", 1),)
     window._undo_last_removal()
     assert summary_service.load_usage_summary().spoiled_count == 0
+
+
+def test_recipe_opens_scales_and_updates_stock(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Pirinç")
+    window.inp_qty.setValue(500)
+    window.inp_unit.setCurrentText("g")
+    window._handle_add_stock()
+    assert window._snapshot is not None
+    rows = window._snapshot.stock_rows
+    recipe = next(r for r in window._snapshot.recipes if r.recipe_id == "R-PILAV")
+
+    dialog = RecipeDialog(recipe, rows, 2, window)
+    assert dialog.plans[0].need_text == "150 g"
+    dialog.spin_servings.setValue(4)
+    assert dialog.plans[0].need_text == "300 g"
+
+    amounts = CookDialog(dialog.plans, window).amounts()
+    assert [quantity for _row, quantity in amounts] == [Decimal("300.0")]
+    window._finish_cooking(recipe.title, amounts)
+    quantity = window.tbl_stock.item(0, 1)
+    assert quantity is not None and quantity.text() == "200 g"
+    window._undo_last_removal()
+    quantity = window.tbl_stock.item(0, 1)
+    assert quantity is not None and quantity.text() == "500 g"

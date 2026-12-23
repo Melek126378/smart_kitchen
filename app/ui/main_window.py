@@ -51,6 +51,7 @@ from app.ingest.barcode_adapter import (
 from app.recipes.engine import RankedRecipe
 from app.ui.art import Figure, FridgeFigure, figure_for_token, figure_icon
 from app.ui.camera_dialog import CameraCaptureDialog
+from app.ui.cooking_service import cook_with, undo_removals
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
     trigger_outage_crisis,
@@ -67,12 +68,12 @@ from app.ui.dashboard_service import (
 from app.ui.household_service import load_household_allergens, save_household_allergens
 from app.ui.label_reader import LabelReader
 from app.ui.photo_ingest_service import PhotoAnalysisDraft, ProductPhotoBundle
+from app.ui.recipe_dialogs import CookDialog, RecipeDialog
 from app.ui.stock_entry_service import (
     add_stock_entry,
     correct_stock_entry,
     format_quantity,
     remove_stock_entry,
-    undo_stock_removal,
 )
 from app.ui.summary_service import load_usage_summary
 from app.ui.summary_view import SummaryView
@@ -197,30 +198,32 @@ QLineEdit, QTextEdit, QListWidget {
 QLineEdit:focus {
     border: 1px solid #3E634D;
 }
-QDoubleSpinBox, QComboBox, QDateEdit {
+QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit {
     background-color: #FFFFFF;
     border: 1px solid #D4C9B6;
     border-radius: 8px;
     padding: 6px 8px;
     min-height: 18px;
 }
-QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {
+QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {
     border: 1px solid #3E634D;
 }
 QComboBox::drop-down, QDateEdit::drop-down {
     border: none;
     width: 24px;
 }
-QComboBox::down-arrow, QDateEdit::down-arrow, QDoubleSpinBox::down-arrow {
+QComboBox::down-arrow, QDateEdit::down-arrow,
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
     image: url("ASSETS/chevron_down.svg");
     width: 14px;
     height: 14px;
 }
-QDoubleSpinBox::up-arrow {
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
     image: url("ASSETS/chevron_up.svg");
     width: 14px;
     height: 14px;
 }
+QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
     background: transparent;
     border: none;
@@ -233,6 +236,33 @@ QPushButton[link="true"] {
     padding: 2px 4px;
     font-size: 12px;
     text-decoration: underline;
+}
+QLabel#StepNumber {
+    background-color: #3E634D;
+    color: #FFFDF9;
+    border-radius: 14px;
+    font-weight: 700;
+}
+QLabel#StepText {
+    font-size: 14px;
+    color: #2B332C;
+}
+QCheckBox {
+    font-size: 14px;
+    spacing: 10px;
+    padding: 5px 0;
+}
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    border: 1px solid #A9B8AE;
+    border-radius: 5px;
+    background-color: #FFFFFF;
+}
+QCheckBox::indicator:checked {
+    background-color: #3E634D;
+    border: 1px solid #3E634D;
+    image: url("ASSETS/check.svg");
 }
 QFrame#UndoBar {
     background-color: #26382C;
@@ -417,7 +447,7 @@ class MainWindow(QMainWindow):
         self._expiry_needs_check = True
         self._read_token = 0
         self._reader: LabelReader | None = None
-        self._last_removal: int | None = None
+        self._last_removal: tuple[int, ...] = ()
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
         self._hero_target = _PAGE_ADD
@@ -699,7 +729,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(
             self._section_label(
                 "Dolaptakilerle Ne Pişer?",
-                "Miktar hesaplanmaz. Tuz, su, sıvı yağ ve baharat evde var sayılır.",
+                "Miktar ve yapılış için tarifi açın. Tuz, su, yağ ve baharat evde var sayılır.",
             )
         )
         self.recipe_box = QWidget()
@@ -715,8 +745,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.lbl_allergen_note)
         return card
 
-    @staticmethod
-    def _recipe_tile(recipe: RankedRecipe) -> QFrame:
+    def _recipe_tile(self, recipe: RankedRecipe) -> QFrame:
         tile = QFrame()
         tile.setObjectName("RecipeCard")
         lay = QVBoxLayout(tile)
@@ -747,7 +776,36 @@ class MainWindow(QMainWindow):
             line.setWordWrap(True)
             lay.addWidget(line)
         lay.addStretch()
+        open_button = QPushButton("Tarifi Aç")
+        open_button.clicked.connect(lambda: self._open_recipe(recipe))
+        lay.addWidget(open_button, alignment=Qt.AlignmentFlag.AlignLeft)
         return tile
+
+    def _open_recipe(self, recipe: RankedRecipe) -> None:
+        if self._snapshot is None:
+            return
+        dialog = RecipeDialog(recipe, self._snapshot.stock_rows, self._snapshot.servings, self)
+        if not dialog.exec():
+            return
+        confirm = CookDialog(dialog.plans, self)
+        if confirm.exec():
+            self._finish_cooking(recipe.title, confirm.amounts())
+
+    def _finish_cooking(self, title: str, amounts: list[tuple[StockRow, Decimal]]) -> None:
+        try:
+            removed = cook_with(amounts)
+        except Exception as exc:
+            QMessageBox.warning(self, "Stoktan Düşülemedi", str(exc))
+            return
+        if removed:
+            self._show_undo(removed, f"{title} için {len(removed)} ürün dolaptan düşüldü.")
+        self.reload_data()
+        self._set_active_tab(_PAGE_FRIDGE)
+
+    def _show_undo(self, ledger_ids: tuple[int, ...], text: str) -> None:
+        self._last_removal = ledger_ids
+        self.lbl_undo.setText(text)
+        self.undo_bar.show()
 
     def _show_recipes(self, recipes: list[RankedRecipe]) -> None:
         while self.recipe_grid.count():
@@ -976,11 +1034,18 @@ class MainWindow(QMainWindow):
         return card
 
     def _build_settings_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
+        scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Ayarlar",
+                "Alerjenlerinizi seçin, tarifler ve uyarılar ona göre değişsin.",
+                ("fish", "egg", "bread", "milk"),
+            )
+        )
         card = QFrame()
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 16, 18, 16)
         lay.addWidget(
             self._section_label(
                 "Hanedeki Alerjenler", "Seçtiklerini içeren tarifler önerilmez."
@@ -1038,6 +1103,7 @@ class MainWindow(QMainWindow):
         tools_card = QFrame()
         tools_card.setObjectName("Card")
         tools_lay = QVBoxLayout(tools_card)
+        tools_lay.setContentsMargins(18, 16, 18, 16)
         tools_lay.addWidget(
             self._section_label("Diğer ekranlar", "Günlük kullanımda gerekmeyen araçlar.")
         )
@@ -1050,7 +1116,7 @@ class MainWindow(QMainWindow):
         tools_lay.addLayout(tools_row)
         layout.addWidget(tools_card)
         layout.addStretch()
-        return page
+        return scroll
 
     def _save_settings(self) -> bool:
         codes = [code for code, box in self._allergen_boxes.items() if box.isChecked()]
@@ -1116,6 +1182,10 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 6, 0)
+        back = QPushButton("Ayarlara Dön")
+        back.clicked.connect(lambda: self._set_active_tab(_PAGE_SETTINGS))
+        layout.addWidget(back, alignment=Qt.AlignmentFlag.AlignLeft)
 
         card = QFrame()
         card.setObjectName("Card")
@@ -1147,6 +1217,10 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 6, 0)
+        back = QPushButton("Ayarlara Dön")
+        back.clicked.connect(lambda: self._set_active_tab(_PAGE_SETTINGS))
+        layout.addWidget(back, alignment=Qt.AlignmentFlag.AlignLeft)
 
         cards = QHBoxLayout()
         cards.setSpacing(14)
@@ -1603,7 +1677,7 @@ class MainWindow(QMainWindow):
         if not accepted:
             return
         try:
-            self._last_removal = remove_stock_entry(
+            removed = remove_stock_entry(
                 product_name=stock.product_name,
                 lot_code=stock.lot_code,
                 quantity=Decimal(str(value)),
@@ -1613,19 +1687,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Stoktan Düşülemedi", str(exc))
             return
         amount = format_quantity(Decimal(str(value)))
-        self.lbl_undo.setText(f"{stock.product_name}: {amount} {stock.unit} düşüldü.")
-        self.undo_bar.show()
+        self._show_undo((removed,), f"{stock.product_name}: {amount} {stock.unit} düşüldü.")
         self.reload_data()
 
     def _undo_last_removal(self) -> None:
-        if self._last_removal is None:
+        if not self._last_removal:
             return
         try:
-            undo_stock_removal(self._last_removal)
+            undo_removals(self._last_removal)
         except Exception as exc:
             QMessageBox.warning(self, "Geri Alınamadı", str(exc))
             return
-        self._last_removal = None
+        self._last_removal = ()
         self.undo_bar.hide()
         self.reload_data()
 
@@ -1650,7 +1723,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Düzeltilemedi", str(exc))
             return
         # Düzeltmeden sonra eski düşümü geri almak miktarı yeniden bozar
-        self._last_removal = None
+        self._last_removal = ()
         self.undo_bar.hide()
         self.reload_data()
 

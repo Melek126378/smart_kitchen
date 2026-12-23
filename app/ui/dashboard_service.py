@@ -45,6 +45,7 @@ class DashboardSnapshot:
     quarantine_rows: list[QuarantineSummary]
     outage: OutageSimulationResult
     recipes: list[RankedRecipe]
+    servings: int = 2
 
 
 def expiry_status(expires_on: date | None, today: date) -> tuple[str, str]:
@@ -190,6 +191,7 @@ def load_dashboard_snapshot(
             quarantine_rows=quarantine_rows,
             outage=outage,
             recipes=recipes,
+            servings=household.servings,
         )
     finally:
         if owns_session:
