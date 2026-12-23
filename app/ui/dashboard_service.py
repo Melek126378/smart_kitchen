@@ -6,7 +6,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.ingredients import tokens_for_product
+from app.core.ingredients import product_allergens, tokens_for_product
 from app.db.models import CurrentStockProjection, Household, Product, QuarantineQueue
 from app.db.session import SessionLocal
 from app.ingest.guardrail import review_quarantine_item
@@ -35,6 +35,7 @@ class StockRow:
     quantity: Decimal
     unit: str
     expires_on: date | None
+    allergens: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,7 @@ def load_dashboard_snapshot(
                     quantity=Decimal(str(p.quantity)),
                     unit=p.unit,
                     expires_on=p.nearest_expiry.date() if p.nearest_expiry else None,
+                    allergens=product_allergens(product_name, household.allergens),
                 )
             )
             expires_on = stock_rows[-1].expires_on

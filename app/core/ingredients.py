@@ -29,10 +29,16 @@ class Ingredient:
     name_tr: str
     aliases: tuple[str, ...]
     allergens: frozenset[str] = frozenset()
+    made_of: tuple[str, ...] = ()
 
 
-def _ing(name_tr: str, *aliases: str, allergens: tuple[str, ...] = ()) -> Ingredient:
-    return Ingredient(name_tr, aliases, frozenset(allergens))
+def _ing(
+    name_tr: str,
+    *aliases: str,
+    allergens: tuple[str, ...] = (),
+    made_of: tuple[str, ...] = (),
+) -> Ingredient:
+    return Ingredient(name_tr, aliases, frozenset(allergens), made_of)
 
 
 INGREDIENTS: dict[str, Ingredient] = {
@@ -59,7 +65,9 @@ INGREDIENTS: dict[str, Ingredient] = {
     ),
     "tofu": _ing("tofu", "tofu", allergens=("soy",)),
     "tomato": _ing("domates", "domates", "domatesi"),
-    "tomato_paste": _ing("salça", "salca", "domates salcasi", "biber salcasi"),
+    "tomato_paste": _ing(
+        "salça", "salca", "domates salcasi", "biber salcasi", made_of=("domates", "biber")
+    ),
     "onion": _ing("soğan", "sogan", "sogani"),
     "garlic": _ing("sarımsak", "sarimsak"),
     "pepper": _ing("biber", "biber", "biberi"),
@@ -67,11 +75,39 @@ INGREDIENTS: dict[str, Ingredient] = {
     "cucumber": _ing("salatalık", "salatalik", "hiyar"),
     "lemon": _ing("limon", "limon"),
     "parsley": _ing("maydanoz", "maydanoz"),
-    "ketchup": _ing("ketçap", "ketcap"),
+    "ketchup": _ing("ketçap", "ketcap", made_of=("domates", "sirke")),
     # Yalnızca "süt mısır", "pirinç unu" gibi adların yanlış eşleşmesini önler
     "corn": _ing("mısır", "misir", "sut misir"),
-    "special_flour": _ing("özel un", "pirinc unu", "misir unu", "nohut unu"),
+    "special_flour": _ing(
+        "özel un", "pirinc unu", "misir unu", "nohut unu", made_of=("pirinc", "misir", "nohut")
+    ),
 }
+
+_COLD_TOKENS = frozenset(
+    "milk yogurt cheese butter cream eggs chicken minced_meat fish tofu".split()
+)
+
+# Kullanıcı bunları elle yazarsa listedeki geniş alerjen seçilir: "süt" peyniri de kapsasın.
+_STANDARD_SYNONYMS: dict[str, str] = {
+    word: code
+    for code, words in {
+        "gluten": "gluten bugday arpa cavdar",
+        "milk": "sut laktoz kazein",
+        "eggs": "yumurta",
+        "peanuts": "fistik yerfistigi",
+        "nuts": "findik ceviz badem kaju",
+        "soy": "soya",
+        "fish": "balik",
+        "crustaceans": "karides yengec istakoz",
+        "molluscs": "midye kalamar ahtapot",
+        "sesame": "susam tahin",
+        "mustard": "hardal",
+        "celery": "kereviz",
+        "lupin": "acibakla",
+        "sulphites": "sulfit",
+    }.items()
+    for word in words.split()
+} | {"yer fistigi": "peanuts", "antep fistigi": "nuts", "aci bakla": "lupin"}
 
 # Hazır ürünler malzeme sayılmaz: "Domates Çorbası" domates değildir.
 _READY_MADE = frozenset(
@@ -114,3 +150,48 @@ def tokens_for_product(product_name: str) -> set[str]:
 def ingredient_name(token: str) -> str:
     item = INGREDIENTS.get(token)
     return item.name_tr if item is not None else token
+
+
+def allergen_label(code: str) -> str:
+    return ALLERGENS_TR.get(code, code)
+
+
+def standard_allergen_for(text: str) -> str | None:
+    """Elle yazılan ad 14 alerjenden biriyse kodunu döndürür."""
+    words = fold_tr(text).split()
+    for candidate in (" ".join(words), *words):
+        if candidate in _STANDARD_SYNONYMS:
+            return _STANDARD_SYNONYMS[candidate]
+    return None
+
+
+def _mentions(text: str, needle: str) -> bool:
+    """Her aranan kelime, metindeki bir kelimenin başında geçmeli: çilek -> Çilekli."""
+    words = re.findall(r"[a-z0-9]+", fold_tr(text))
+    wanted = re.findall(r"[a-z0-9]+", fold_tr(needle))
+    return bool(wanted) and all(any(w.startswith(n) for w in words) for n in wanted)
+
+
+def tokens_with_allergen(code: str) -> set[str]:
+    if code in ALLERGENS_TR:
+        return {token for token, item in INGREDIENTS.items() if code in item.allergens}
+    return {
+        token
+        for token, item in INGREDIENTS.items()
+        if any(_mentions(text, code) for text in (item.name_tr, *item.aliases, *item.made_of))
+    }
+
+
+def product_allergens(product_name: str, household_allergens: list[str]) -> tuple[str, ...]:
+    """Ürün adından anlaşılan hane alerjenleri. Etiketteki içeriği bilmez."""
+    tokens = tokens_for_product(product_name)
+    return tuple(
+        allergen_label(code)
+        for code in household_allergens
+        if tokens & tokens_with_allergen(code)
+        or (code not in ALLERGENS_TR and _mentions(product_name, code))
+    )
+
+
+def needs_cold(product_name: str) -> bool:
+    return bool(tokens_for_product(product_name) & _COLD_TOKENS)

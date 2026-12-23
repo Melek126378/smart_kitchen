@@ -6,7 +6,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.ingredients import INGREDIENTS
+from app.core.ingredients import INGREDIENTS, tokens_with_allergen
 from app.db.models.household import Household
 from app.db.models.safety import AllergenCatalog, DrugFoodRule
 
@@ -87,12 +87,8 @@ def evaluate_recipe_safety(
     for allergen_code in household.allergens:
         code = allergen_code.strip().lower()
         expanded = _collect_allergen_descendants(session, code)
-        matched = sorted(
-            token
-            for token in normalized_tokens
-            if token in expanded
-            or (token in INGREDIENTS and code in INGREDIENTS[token].allergens)
-        )
+        expanded |= tokens_with_allergen(allergen_code.strip())
+        matched = sorted(normalized_tokens.intersection(expanded))
         if matched:
             findings.append(
                 SafetyFinding(

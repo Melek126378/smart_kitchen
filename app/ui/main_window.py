@@ -4,9 +4,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import QDate, QSize, Qt
-from PySide6.QtGui import QCloseEvent, QColor, QFont, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -36,7 +35,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core.ingredients import ALLERGENS_TR, fold_tr, ingredient_name
+from app.core.ingredients import (
+    ALLERGENS_TR,
+    allergen_label,
+    fold_tr,
+    ingredient_name,
+    product_allergens,
+    standard_allergen_for,
+    tokens_with_allergen,
+)
 from app.ingest.barcode_adapter import (
     BarcodeCatalogEntry,
     save_catalog_entry,
@@ -67,6 +74,8 @@ from app.ui.stock_entry_service import (
     remove_stock_entry,
     undo_stock_removal,
 )
+from app.ui.summary_service import load_usage_summary
+from app.ui.summary_view import SummaryView
 from app.ui.widgets import CardGrid, CorrectionDialog, ProductCard
 
 _ASSETS = (Path(__file__).parent / "assets").as_posix()
@@ -253,7 +262,7 @@ QLabel#EmptyState {
     color: #5E6B60;
     padding: 22px;
 }
-QLabel[chip="ok"], QLabel[chip="warn"] {
+QLabel[chip="ok"], QLabel[chip="warn"], QLabel[chip="danger"] {
     border-radius: 9px;
     padding: 3px 9px;
     font-size: 12px;
@@ -266,6 +275,22 @@ QLabel[chip="ok"] {
 QLabel[chip="warn"] {
     background-color: #FBE8C8;
     color: #7A4A12;
+}
+QLabel[chip="danger"] {
+    background-color: #F6D9D5;
+    color: #7A2A23;
+}
+QLabel#StatValue {
+    font-size: 28px;
+    font-weight: 700;
+    color: #26382C;
+}
+QPushButton[chip="remove"] {
+    background-color: #FBE8C8;
+    color: #7A4A12;
+    border: none;
+    border-radius: 12px;
+    padding: 5px 12px;
 }
 QFrame#Sidebar {
     background-color: #2F4A3A;
@@ -467,57 +492,6 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.btn_refresh)
         return bar
 
-    def _build_kpi_strip(self) -> QFrame:
-        wrapper = QFrame()
-        wrapper.setObjectName("Card")
-        row = QHBoxLayout(wrapper)
-        row.setContentsMargins(12, 12, 12, 12)
-        row.setSpacing(12)
-
-        self.kpi_stock, self.kpi_stock_sub = self._make_kpi_card(
-            "Dolaptaki Kalem", "0", "Güncel kayıt"
-        )
-        self.kpi_quarantine, self.kpi_quarantine_sub = self._make_kpi_card(
-            "İnceleme Bekleyen", "0", "Şüpheli fiş/girdi"
-        )
-        self.kpi_risk, self.kpi_risk_sub = self._make_kpi_card(
-            "Kesinti Riski (6 saat)", "0", "Dikkat gereken ürün"
-        )
-        self.kpi_recipes, self.kpi_recipes_sub = self._make_kpi_card(
-            "Bugünkü Öneriler", "0", "Dolaba uygun tarif"
-        )
-
-        for card in (self.kpi_stock, self.kpi_quarantine, self.kpi_risk, self.kpi_recipes):
-            row.addWidget(card, stretch=1)
-        return wrapper
-
-    @staticmethod
-    def _make_kpi_card(title: str, value: str, hint: str) -> tuple[QFrame, QLabel]:
-        card = QFrame()
-        card.setObjectName("KpiCard")
-        col = QVBoxLayout(card)
-        col.setContentsMargins(14, 10, 14, 10)
-        col.setSpacing(2)
-        lbl = QLabel(title.upper())
-        lbl.setObjectName("KpiLabel")
-        val = QLabel(value)
-        val.setObjectName("KpiValue")
-        val.setObjectName("KpiValue")
-        sub = QLabel(hint)
-        sub.setObjectName("MutedHint")
-        col.addWidget(lbl)
-        col.addWidget(val)
-        col.addWidget(sub)
-        card.setProperty("value_label", val)
-        return card, sub
-
-    @staticmethod
-    def _set_kpi(card: QFrame, value: str, sub: str, sub_label: QLabel) -> None:
-        val_lbl = card.property("value_label")
-        if isinstance(val_lbl, QLabel):
-            val_lbl.setText(value)
-        sub_label.setText(sub)
-
     def _set_active_tab(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         # Şüpheli girdiler ve demo, Ayarlar'ın alt sayfalarıdır
@@ -532,56 +506,17 @@ class MainWindow(QMainWindow):
         button.style().polish(button)
 
     def _build_overview_page(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(14)
-
-        self.banner_status = QLabel(
-            "Durum özeti: Veriler yüklendiğinde dolap, güvenlik ve kesinti özeti burada görünür."
+        scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Mutfağın özeti",
+                "Neyi kullandınız, ne bozuldu ve sırada ne var?",
+                ("sack", "tomato", "cheese", "lemon"),
+            )
         )
-        self.banner_status.setWordWrap(True)
-        banner = QFrame()
-        banner.setObjectName("Banner")
-        b_lay = QHBoxLayout(banner)
-        b_lay.setContentsMargins(16, 12, 16, 12)
-        b_lay.addWidget(self.banner_status)
-        layout.addWidget(banner)
-        layout.addWidget(self._build_kpi_strip())
-
-        charts_row = QHBoxLayout()
-        charts_row.setSpacing(14)
-
-        waste_card = QFrame()
-        waste_card.setObjectName("Card")
-        w_lay = QVBoxLayout(waste_card)
-        w_lay.addWidget(self._section_label(
-            "Kesintide Bozulma Riski", "6 saatlik kesintide ürünün yüzde kaçı riskte?"
-        ))
-        self.waste_chart_view = QChartView()
-        self.waste_chart_view.setMinimumHeight(290)
-        self.waste_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w_lay.addWidget(self.waste_chart_view)
-        charts_row.addWidget(waste_card, stretch=1)
-
-        div_card = QFrame()
-        div_card.setObjectName("Card")
-        d_lay = QVBoxLayout(div_card)
-        d_lay.addWidget(self._section_label(
-            "Tariflerin Dolaba Uyumu", "Malzemelerin yüzde kaçı dolapta?"
-        ))
-        self.diversity_chart_view = QChartView()
-        self.diversity_chart_view.setMinimumHeight(290)
-        self.diversity_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
-        d_lay.addWidget(self.diversity_chart_view)
-        charts_row.addWidget(div_card, stretch=1)
-
-        layout.addLayout(charts_row)
-
+        self.summary_view = SummaryView()
+        layout.addWidget(self.summary_view)
         layout.addStretch()
-        scroll.setWidget(page)
         return scroll
 
     @staticmethod
@@ -1053,24 +988,51 @@ class MainWindow(QMainWindow):
         )
         grid = QGridLayout()
         self._allergen_boxes: dict[str, QCheckBox] = {}
-        selected = set(load_household_allergens())
+        saved = load_household_allergens()
+        self._custom_allergens = [code for code in saved if code not in ALLERGENS_TR]
         for idx, (code, name) in enumerate(ALLERGENS_TR.items()):
             box = QCheckBox(name)
-            box.setChecked(code in selected)
+            box.setChecked(code in saved)
+            box.toggled.connect(lambda _checked: self._save_settings())
             self._allergen_boxes[code] = box
             grid.addWidget(box, idx // 2, idx % 2)
         lay.addLayout(grid)
+
+        lay.addSpacing(8)
+        lay.addWidget(
+            self._section_label(
+                "Listede olmayan alerjen", "Örneğin çilek, kivi veya domates yazıp ekleyin."
+            )
+        )
+        custom_row = QHBoxLayout()
+        self.inp_allergen = QLineEdit()
+        self.inp_allergen.setPlaceholderText("Alerjen adı")
+        self.inp_allergen.setMaxLength(40)
+        self.inp_allergen.setFixedWidth(260)
+        self.inp_allergen.returnPressed.connect(self._add_custom_allergen)
+        self.btn_add_allergen = QPushButton("Ekle")
+        self.btn_add_allergen.clicked.connect(self._add_custom_allergen)
+        custom_row.addWidget(self.inp_allergen)
+        custom_row.addWidget(self.btn_add_allergen)
+        custom_row.addStretch()
+        lay.addLayout(custom_row)
+        self.custom_grid = QGridLayout()
+        self.custom_grid.setHorizontalSpacing(8)
+        self.custom_grid.setColumnStretch(4, 1)
+        lay.addLayout(self.custom_grid)
+        self.lbl_settings_status = QLabel("Değişiklikler hemen kaydedilir.")
+        self.lbl_settings_status.setObjectName("MutedHint")
+        self.lbl_settings_status.setWordWrap(True)
+        lay.addWidget(self.lbl_settings_status)
+        self._show_custom_allergens()
+
         warning = QLabel(
-            "Bu süzgeç yalnızca tarifteki temel malzemelere bakar. Paketli ürünlerdeki katkı ve "
-            "eser miktar bilgisini her zaman etiketten kontrol edin."
+            "Uygulama yalnızca tarifteki temel malzemelere ve ürün adına bakar. Paketli "
+            "ürünlerdeki katkı ve eser miktar bilgisini her zaman etiketten kontrol edin."
         )
         warning.setObjectName("MutedHint")
         warning.setWordWrap(True)
         lay.addWidget(warning)
-        self.btn_save_settings = QPushButton("Kaydet")
-        self.btn_save_settings.setProperty("tone", "primary")
-        self.btn_save_settings.clicked.connect(self._save_settings)
-        lay.addWidget(self.btn_save_settings, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(card)
 
         tools_card = QFrame()
@@ -1090,15 +1052,65 @@ class MainWindow(QMainWindow):
         layout.addStretch()
         return page
 
-    def _save_settings(self) -> None:
+    def _save_settings(self) -> bool:
         codes = [code for code, box in self._allergen_boxes.items() if box.isChecked()]
         try:
-            save_household_allergens(codes)
+            save_household_allergens(codes + self._custom_allergens)
         except Exception as exc:
             QMessageBox.warning(self, "Ayarlar Kaydedilemedi", str(exc))
-            return
+            return False
+        self.lbl_settings_status.setText("Kaydedildi. Tarifler ve ürün uyarıları güncellendi.")
         self.reload_data()
-        QMessageBox.information(self, "Kaydedildi", "Alerjen ayarları güncellendi.")
+        return True
+
+    def _add_custom_allergen(self) -> None:
+        name = " ".join(self.inp_allergen.text().split())
+        if len(name) < 3:
+            self.lbl_settings_status.setText("En az 3 harfli bir alerjen adı yazın.")
+            return
+        standard = standard_allergen_for(name)
+        if standard is not None:
+            # "süt" yazan kişi peynir ve tereyağından da korunmalı
+            self._allergen_boxes[standard].setChecked(True)
+            self.inp_allergen.clear()
+            self.lbl_settings_status.setText(
+                f"{name}, listedeki \"{allergen_label(standard)}\" olarak seçildi."
+            )
+            return
+        if fold_tr(name) in {fold_tr(item) for item in self._custom_allergens}:
+            self.lbl_settings_status.setText(f"{name} zaten ekli.")
+            return
+        self._custom_allergens.append(name)
+        if not self._save_settings():
+            self._custom_allergens.remove(name)
+            return
+        self.inp_allergen.clear()
+        self._show_custom_allergens()
+        known = tokens_with_allergen(name)
+        self.lbl_settings_status.setText(
+            f"{name} eklendi. İçeren tarifler elendi, ürün adında geçerse uyarılacaksınız."
+            if known
+            else f"{name} eklendi. Tariflerimizde yok; ürün adında geçerse uyarılacaksınız."
+        )
+
+    def _remove_custom_allergen(self, name: str) -> None:
+        self._custom_allergens = [item for item in self._custom_allergens if item != name]
+        if self._save_settings():
+            self._show_custom_allergens()
+
+    def _show_custom_allergens(self) -> None:
+        while self.custom_grid.count():
+            item = self.custom_grid.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        for idx, name in enumerate(self._custom_allergens):
+            chip = QPushButton(f"{name}  ×")
+            chip.setProperty("chip", "remove")
+            chip.setToolTip(f"{name} alerjenini kaldır")
+            chip.clicked.connect(lambda _checked=False, n=name: self._remove_custom_allergen(n))
+            self.custom_grid.addWidget(chip, idx // 4, idx % 4)
 
     def _build_security_page(self) -> QWidget:
         page = QWidget()
@@ -1238,72 +1250,14 @@ class MainWindow(QMainWindow):
             header.setSectionResizeMode(i, QHeaderView.ResizeMode.ResizeToContents)
         return tbl
 
-    @staticmethod
-    def _show_percent_bars(
-        view: QChartView, bars: list[tuple[str, float]], color: str, empty_text: str
-    ) -> None:
-        bar_set = QBarSet("%")
-        bar_set.setColor(QColor(color))
-        for _name, value in bars:
-            bar_set.append(value)
-        series = QBarSeries()
-        series.append(bar_set)
-
-        chart = QChart()
-        chart.setBackgroundBrush(QColor("#FFFDF9"))
-        chart.legend().setVisible(False)
-        chart.addSeries(series)
-        axis_x = QBarCategoryAxis()
-        axis_x.append([name for name, _value in bars] or [empty_text])
-        axis_y = QValueAxis()
-        axis_y.setRange(0, 100)
-        axis_y.setLabelFormat("%.0f%%")
-        chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
-        chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
-        series.attachAxis(axis_x)
-        series.attachAxis(axis_y)
-        view.setChart(chart)
-
     def reload_data(self, *, outage_hours: int = 6) -> None:
         snap = load_dashboard_snapshot(outage_hours=outage_hours, use_ollama=False)
         self._snapshot = snap
         self.lbl_household.setText(f"Hane: {snap.household_name}")
 
-        pending_q = sum(1 for q in snap.quarantine_rows if q.status == "quarantined")
-        self._set_kpi(
-            self.kpi_stock,
-            str(len(snap.stock_rows)),
-            "Aktif stok satırı",
-            self.kpi_stock_sub,
-        )
-        self._set_kpi(
-            self.kpi_quarantine,
-            str(pending_q),
-            f"Toplam {len(snap.quarantine_rows)} kayıt",
-            self.kpi_quarantine_sub,
-        )
-        self._set_kpi(
-            self.kpi_risk,
-            str(snap.outage.total_at_risk_items),
-            f"{outage_hours} saatlik senaryo",
-            self.kpi_risk_sub,
-        )
-        self._set_kpi(
-            self.kpi_recipes,
-            str(len(snap.recipes)),
-            "Dolaba uygun tarif",
-            self.kpi_recipes_sub,
-        )
-
-        self.banner_status.setText(
-            f"Durum özeti: Dolapta {len(snap.stock_rows)} kayıt var, "
-            f"{pending_q} şüpheli girdi onay bekliyor, "
-            f"{outage_hours} saatlik kesintide {snap.outage.total_at_risk_items} ürün riskli."
-        )
-
         self._show_stock(snap.stock_rows)
         self._show_recipes(snap.recipes)
-        allergen_names = [ALLERGENS_TR.get(code, code) for code in load_household_allergens()]
+        allergen_names = [allergen_label(code) for code in load_household_allergens()]
         self.lbl_allergen_note.setText(
             f"Elenen alerjenler: {', '.join(allergen_names)}. Paketli ürünün etiketine de bakın."
             if allergen_names
@@ -1326,23 +1280,7 @@ class MainWindow(QMainWindow):
             self.tbl_quarantine.setItem(r_idx, 3, QTableWidgetItem(durum_tr))
             self.tbl_quarantine.setItem(r_idx, 4, QTableWidgetItem(q.redacted_preview[:90]))
 
-        self._update_waste_chart(snap)
-        self._update_diversity_chart(snap)
-
-    def _update_waste_chart(self, snap: DashboardSnapshot) -> None:
-        names = {row.product_id: row.product_name for row in snap.stock_rows}
-        # Birimler farklı olduğu için miktar yerine ürünün riskli yüzdesi gösterilir.
-        risks: dict[str, float] = {}
-        for item in snap.outage.items:
-            name = names.get(item.product_id, f"#{item.product_id}")[:16]
-            share = float(item.at_risk_qty / item.quantity) * 100.0 if item.quantity else 0.0
-            risks[name] = max(risks.get(name, 0.0), share)
-        bars = sorted(risks.items(), key=lambda pair: -pair[1])[:5]
-        self._show_percent_bars(self.waste_chart_view, bars, "#C46D3B", "Riskli ürün yok")
-
-    def _update_diversity_chart(self, snap: DashboardSnapshot) -> None:
-        bars = [(recipe.title[:16], recipe.stock_coverage * 100.0) for recipe in snap.recipes[:5]]
-        self._show_percent_bars(self.diversity_chart_view, bars, "#3E634D", "Öneri yok")
+        self.summary_view.show_summary(snap.stock_rows, load_usage_summary(), date.today())
 
     def _run_spoiled_lot_crisis(self) -> None:
         report = trigger_spoiled_lot_crisis()
@@ -1615,6 +1553,12 @@ class MainWindow(QMainWindow):
                     unit_hint=self.inp_unit.currentText(),
                 )
             )
+        matches = product_allergens(product, load_household_allergens())
+        allergen_note = (
+            f"\n\nDikkat, hanenizdeki alerjen: {', '.join(matches)}. Etiketi kontrol edin."
+            if matches
+            else ""
+        )
         self._clear_photos()
         self.inp_unit.setCurrentIndex(0)
         self.inp_exp.setDate(QDate.currentDate().addDays(7))
@@ -1623,7 +1567,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Kaydedildi",
-            f"{product} dolaba eklendi (kayıt #{ledger_id}).",
+            f"{product} dolaba eklendi (kayıt #{ledger_id}).{allergen_note}",
         )
 
     def _selected_stock(self) -> StockRow | None:

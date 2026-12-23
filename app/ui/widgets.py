@@ -85,6 +85,7 @@ class ProductCard(QFrame):
         expires = stock.expires_on.strftime("%d.%m.%Y") if stock.expires_on else "-"
         self.setToolTip(
             f"{stock.product_name}\nSon tüketim: {expires}\nParti: {stock.lot_code or '-'}"
+            + (f"\nAlerjen: {', '.join(stock.allergens)}" if stock.allergens else "")
         )
 
         lay = QVBoxLayout(self)
@@ -96,7 +97,16 @@ class ProductCard(QFrame):
         top.addStretch()
         quantity = QLabel(f"{format_quantity(stock.quantity)} {stock.unit}")
         quantity.setObjectName("CardQuantity")
-        top.addWidget(quantity, alignment=Qt.AlignmentFlag.AlignTop)
+        corner = QVBoxLayout()
+        corner.setSpacing(4)
+        corner.addWidget(quantity, alignment=Qt.AlignmentFlag.AlignRight)
+        if stock.allergens:
+            chip = QLabel("Alerjen")
+            chip.setProperty("chip", "danger")
+            chip.setToolTip(", ".join(stock.allergens))
+            corner.addWidget(chip, alignment=Qt.AlignmentFlag.AlignRight)
+        corner.addStretch()
+        top.addLayout(corner)
         lay.addLayout(top)
 
         name = QLabel(stock.product_name)

@@ -25,6 +25,7 @@ from app.ui import (
     label_reader,
     main_window,
     stock_entry_service,
+    summary_service,
 )
 from app.ui.photo_ingest_service import ProductPhotoBundle, analyze_product_photos
 from app.ui.widgets import CorrectionDialog, ProductCard
@@ -62,6 +63,7 @@ def window(
     monkeypatch.setattr(dashboard_service, "SessionLocal", factory)
     monkeypatch.setattr(stock_entry_service, "SessionLocal", factory)
     monkeypatch.setattr(household_service, "SessionLocal", factory)
+    monkeypatch.setattr(summary_service, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -235,3 +237,35 @@ def test_correction_dialog_returns_values(window: main_window.MainWindow) -> Non
     dialog = CorrectionDialog(row, window)
     dialog.spin.setValue(1000)
     assert dialog.values() == (Decimal("1000.0"), "2026-12-30")
+
+
+def test_custom_allergen_can_be_added_and_removed(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Çilekli Reçel")
+    window._handle_add_stock()
+
+    window.inp_allergen.setText("çilek")
+    window._add_custom_allergen()
+    assert household_service.load_household_allergens() == ["çilek"]
+    assert window._snapshot is not None
+    assert window._snapshot.stock_rows[0].allergens == ("çilek",)
+
+    window.inp_allergen.setText("süt")
+    window._add_custom_allergen()
+    assert window._allergen_boxes["milk"].isChecked()
+    window._remove_custom_allergen("çilek")
+    assert household_service.load_household_allergens() == ["milk"]
+
+
+def test_usage_summary_ignores_undone_removals(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Süt")
+    window.inp_qty.setValue(900)
+    window.inp_unit.setCurrentText("ml")
+    window._handle_add_stock()
+    for reason in ("consume", "spoilage"):
+        window.tbl_stock.selectRow(0)
+        window._remove_selected_stock(reason)
+    usage = summary_service.load_usage_summary()
+    assert (usage.used_count, usage.spoiled_count) == (1, 1)
+    assert usage.most_spoiled == (("Süt", 1),)
+    window._undo_last_removal()
+    assert summary_service.load_usage_summary().spoiled_count == 0

@@ -5,7 +5,14 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.ingredients import ALLERGENS_TR, INGREDIENTS, tokens_for_product
+from app.core.ingredients import (
+    ALLERGENS_TR,
+    INGREDIENTS,
+    needs_cold,
+    product_allergens,
+    standard_allergen_for,
+    tokens_for_product,
+)
 from app.db.base import Base
 from app.db.models import Household
 from app.recipes.catalog import BUILTIN_RECIPES
@@ -83,5 +90,34 @@ def test_allergen_settings_roundtrip() -> None:
     assert load_household_allergens(session=session) == []
     save_household_allergens(["milk", "gluten"], session=session)
     assert load_household_allergens(session=session) == ["gluten", "milk"]
+    save_household_allergens(["Çilek", "milk", "Çilek"], session=session)
+    assert load_household_allergens(session=session) == ["milk", "Çilek"]
     with pytest.raises(ValueError):
-        save_household_allergens(["toz"], session=session)
+        save_household_allergens(["a"], session=session)
+
+
+@pytest.mark.parametrize(
+    ("allergen", "ingredients", "status"),
+    [
+        ("Domates", ["potato", "ketchup"], "block"),
+        ("domates", ["onion", "tomato_paste"], "block"),
+        ("Çilek", ["rice"], "allow"),
+    ],
+)
+def test_custom_allergen_blocks_recipes(
+    allergen: str, ingredients: list[str], status: str
+) -> None:
+    household = Household(name="H", servings=2, allergens=[allergen], medications=[])
+    result = evaluate_recipe_safety(_session(), household, ingredients, as_of=datetime.now(UTC))
+    assert result.status == status
+
+
+def test_product_name_warnings_and_synonyms() -> None:
+    assert product_allergens("Çilekli Reçel", ["çilek"]) == ("çilek",)
+    assert product_allergens("Kaşar Peyniri", ["milk"]) == ("Süt ve süt ürünleri",)
+    assert product_allergens("Sabun", ["un"]) == ()
+    assert standard_allergen_for(" SÜT ") == "milk"
+    assert standard_allergen_for("Yer Fıstığı") == "peanuts"
+    assert standard_allergen_for("Süt ürünleri") == "milk"
+    assert standard_allergen_for("çilek") is None
+    assert needs_cold("Günlük Süt") and not needs_cold("Yayla Osmancık Pirinç")
