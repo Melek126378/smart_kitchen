@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -216,7 +217,9 @@ def _detect_category(text: str) -> tuple[str, float]:
     return ("Genel Mutfak", 0.45)
 
 
-def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
+def analyze_product_photos(
+    bundle: ProductPhotoBundle, on_progress: Callable[[int, int], None] | None = None
+) -> PhotoAnalysisDraft:
     texts: list[str] = []
     raw_texts: list[str] = []
     stamped_dates: list[str] = []
@@ -227,6 +230,8 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
     name_corpus: list[str] = []
 
     for idx, path in enumerate(bundle.photos, start=1):
+        if on_progress is not None:
+            on_progress(idx, len(bundle.photos))
         name_corpus.append(path.stem.replace("_", " ").replace("-", " "))
         res = extract_receipt_text_optional(path)
         statuses.append(f"{path.name}:{res.status}")

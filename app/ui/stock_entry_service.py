@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.unit_converter import UnitConversionError, convert_quantity
-from app.db.models import CurrentStockProjection, Household, Product
+from app.db.models import CurrentStockProjection, Household, Product, StockLedger
 from app.db.session import SessionLocal
 from app.ledger.service import (
     LedgerAppendInput,
@@ -197,4 +197,105 @@ def remove_stock_entry(
         raise
     finally:
         if owns_session:
+            db.close()
+
+
+def undo_stock_removal(ledger_id: int, *, session: Session | None = None) -> int:
+    """Tüketim veya bozulma kaydını ters hareketle geri alır; iki kez çağrılsa da bir kez işler."""
+    db = SessionLocal() if session is None else session
+    try:
+        removed = db.get(StockLedger, ledger_id)
+        if removed is None or removed.event_type not in ("consume", "spoilage"):
+            raise ValueError("Geri alınacak işlem bulunamadı.")
+        last_expiry = db.scalar(
+            select(StockLedger.expires_at)
+            .where(
+                StockLedger.household_id == removed.household_id,
+                StockLedger.product_id == removed.product_id,
+                StockLedger.lot_code == removed.lot_code,
+                StockLedger.expires_at.is_not(None),
+                StockLedger.id < removed.id,
+            )
+            .order_by(StockLedger.id.desc())
+            .limit(1)
+        )
+        entry = append_ledger_entry(
+            db,
+            LedgerAppendInput(
+                household_id=removed.household_id,
+                product_id=removed.product_id,
+                event_type="adjustment",
+                delta_qty=-Decimal(str(removed.delta_qty)),
+                unit=removed.unit,
+                occurred_at=datetime.now(UTC),
+                idempotency_key=f"undo-{removed.id}",
+                lot_code=removed.lot_code,
+                expires_at=last_expiry,
+                note=f"undo:{removed.id}",
+            ),
+        )
+        if session is None:
+            db.commit()
+        return entry.id
+    except Exception:
+        if session is None:
+            db.rollback()
+        raise
+    finally:
+        if session is None:
+            db.close()
+
+
+def correct_stock_entry(
+    *,
+    product_name: str,
+    lot_code: str,
+    quantity: Decimal,
+    expires_on_iso: str,
+    session: Session | None = None,
+) -> int:
+    """Yanlış girilen miktarı ve SKT'yi düzeltir: partiyi sıfırlar, doğru değerle yeniden açar."""
+    qty = quantity.quantize(Decimal("0.001"))
+    if qty <= Decimal("0"):
+        raise ValueError("Miktar 0'dan büyük olmalıdır.")
+    expires_at = datetime.combine(
+        datetime.fromisoformat(expires_on_iso).date(), time(23, 59), tzinfo=UTC
+    )
+    db = SessionLocal() if session is None else session
+    try:
+        household = db.scalar(select(Household).order_by(Household.id.asc()).limit(1))
+        product = db.scalar(select(Product).where(Product.name == product_name.strip()))
+        if household is None or product is None:
+            raise ValueError(f"Ürün bulunamadı: {product_name}")
+        clean_lot = lot_code.strip()
+        available, unit = _current_stock(db, household.id, product.id, clean_lot)
+        if available <= Decimal("0"):
+            raise ValueError("Bu parti dolapta yok.")
+        request = uuid.uuid4().hex
+        entry_id = 0
+        for step, delta, expiry in (("close", -available, None), ("open", qty, expires_at)):
+            entry_id = append_ledger_entry(
+                db,
+                LedgerAppendInput(
+                    household_id=household.id,
+                    product_id=product.id,
+                    event_type="adjustment",
+                    delta_qty=delta,
+                    unit=unit,
+                    occurred_at=datetime.now(UTC),
+                    idempotency_key=f"correct-{request}-{step}",
+                    lot_code=clean_lot or None,
+                    expires_at=expiry,
+                    note="ui_correction",
+                ),
+            ).id
+        if session is None:
+            db.commit()
+        return entry_id
+    except Exception:
+        if session is None:
+            db.rollback()
+        raise
+    finally:
+        if session is None:
             db.close()

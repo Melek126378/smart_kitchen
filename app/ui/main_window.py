@@ -6,7 +6,7 @@ from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import QDate, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -57,12 +58,18 @@ from app.ui.dashboard_service import (
     load_dashboard_snapshot,
 )
 from app.ui.household_service import load_household_allergens, save_household_allergens
-from app.ui.photo_ingest_service import (
-    ProductPhotoBundle,
-    analyze_product_photos,
+from app.ui.label_reader import LabelReader
+from app.ui.photo_ingest_service import PhotoAnalysisDraft, ProductPhotoBundle
+from app.ui.stock_entry_service import (
+    add_stock_entry,
+    correct_stock_entry,
+    format_quantity,
+    remove_stock_entry,
+    undo_stock_removal,
 )
-from app.ui.stock_entry_service import add_stock_entry, format_quantity, remove_stock_entry
-from app.ui.widgets import CardGrid, ProductCard
+from app.ui.widgets import CardGrid, CorrectionDialog, ProductCard
+
+_ASSETS = (Path(__file__).parent / "assets").as_posix()
 
 APP_QSS = """
 QMainWindow, QWidget#RootCanvas {
@@ -182,7 +189,50 @@ QLineEdit:focus {
     border: 1px solid #3E634D;
 }
 QDoubleSpinBox, QComboBox, QDateEdit {
-    min-height: 30px;
+    background-color: #FFFFFF;
+    border: 1px solid #D4C9B6;
+    border-radius: 8px;
+    padding: 6px 8px;
+    min-height: 18px;
+}
+QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {
+    border: 1px solid #3E634D;
+}
+QComboBox::drop-down, QDateEdit::drop-down {
+    border: none;
+    width: 24px;
+}
+QComboBox::down-arrow, QDateEdit::down-arrow, QDoubleSpinBox::down-arrow {
+    image: url("ASSETS/chevron_down.svg");
+    width: 14px;
+    height: 14px;
+}
+QDoubleSpinBox::up-arrow {
+    image: url("ASSETS/chevron_up.svg");
+    width: 14px;
+    height: 14px;
+}
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    background: transparent;
+    border: none;
+    width: 22px;
+}
+QPushButton[link="true"] {
+    background: transparent;
+    border: none;
+    color: #3E634D;
+    padding: 2px 4px;
+    font-size: 12px;
+    text-decoration: underline;
+}
+QFrame#UndoBar {
+    background-color: #26382C;
+    border: none;
+    border-radius: 10px;
+}
+QFrame#UndoBar QLabel {
+    color: #FFFDF9;
+    font-size: 13px;
 }
 QFrame#RecipeCard {
     background-color: #FAF6EE;
@@ -313,7 +363,7 @@ QProgressBar[level="soon"]::chunk {
 QProgressBar[level="expired"]::chunk {
     background-color: #9E3B33;
 }
-"""
+""".replace("ASSETS", _ASSETS)
 
 (
     _PAGE_FRIDGE,
@@ -339,7 +389,10 @@ class MainWindow(QMainWindow):
         self._snapshot: DashboardSnapshot | None = None
         self._product_photos: list[Path] = []
         self._last_detected_barcode: str = ""
-        self._expiry_needs_check = False
+        self._expiry_needs_check = True
+        self._read_token = 0
+        self._reader: LabelReader | None = None
+        self._last_removal: int | None = None
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
         self._hero_target = _PAGE_ADD
@@ -573,9 +626,44 @@ class MainWindow(QMainWindow):
         row.addWidget(self.fridge_figure)
         return hero
 
+    @staticmethod
+    def _page_banner(title: str, text: str, figures: tuple[str, ...]) -> QFrame:
+        banner = QFrame()
+        banner.setObjectName("Hero")
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(24, 16, 24, 16)
+        row.setSpacing(12)
+        words = QVBoxLayout()
+        words.setSpacing(4)
+        heading = QLabel(title)
+        heading.setObjectName("HeroTitle")
+        detail = QLabel(text)
+        detail.setObjectName("HeroText")
+        detail.setWordWrap(True)
+        words.addWidget(heading)
+        words.addWidget(detail)
+        row.addLayout(words, stretch=1)
+        for name in figures:
+            row.addWidget(Figure(name, 60))
+        return banner
+
+    def _build_undo_bar(self) -> QFrame:
+        self.undo_bar = QFrame()
+        self.undo_bar.setObjectName("UndoBar")
+        row = QHBoxLayout(self.undo_bar)
+        row.setContentsMargins(16, 8, 8, 8)
+        self.lbl_undo = QLabel()
+        self.btn_undo = QPushButton("Geri Al")
+        self.btn_undo.clicked.connect(self._undo_last_removal)
+        row.addWidget(self.lbl_undo, stretch=1)
+        row.addWidget(self.btn_undo)
+        self.undo_bar.hide()
+        return self.undo_bar
+
     def _build_fridge_page(self) -> QWidget:
         scroll, layout = self._scroll_page()
         layout.addWidget(self._build_hero())
+        layout.addWidget(self._build_undo_bar())
 
         tools = QHBoxLayout()
         tools.setSpacing(8)
@@ -627,6 +715,9 @@ class MainWindow(QMainWindow):
         self.btn_spoiled.clicked.connect(lambda: self._remove_selected_stock("spoilage"))
         actions.addWidget(self.btn_consume)
         actions.addWidget(self.btn_spoiled)
+        self.btn_correct = QPushButton("Düzelt")
+        self.btn_correct.clicked.connect(self._correct_selected_stock)
+        actions.addWidget(self.btn_correct)
         actions.addStretch()
         list_lay.addLayout(actions)
         layout.addWidget(self.list_box)
@@ -654,6 +745,13 @@ class MainWindow(QMainWindow):
 
     def _build_recipes_page(self) -> QWidget:
         scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Bugün ne pişirsek?",
+                "Dolabınızdaki malzemelere en çok uyan tarifler.",
+                ("tomato", "egg", "pasta", "onion"),
+            )
+        )
         layout.addWidget(self._build_recipe_card())
         layout.addStretch()
         return scroll
@@ -770,6 +868,7 @@ class MainWindow(QMainWindow):
                     today,
                     lambda chosen: self._remove_stock(chosen, "consume"),
                     lambda chosen: self._remove_stock(chosen, "spoilage"),
+                    self._correct_stock,
                 )
                 for stock in rows
             ]
@@ -797,6 +896,7 @@ class MainWindow(QMainWindow):
         selected = self._selected_stock() is not None
         self.btn_consume.setEnabled(selected)
         self.btn_spoiled.setEnabled(selected)
+        self.btn_correct.setEnabled(selected)
 
     def _build_add_page(self) -> QWidget:
         scroll, layout = self._scroll_page()
@@ -857,6 +957,19 @@ class MainWindow(QMainWindow):
         self.lbl_photo_status.setWordWrap(True)
         photo_lay.addWidget(self.lbl_photo_status)
 
+        self.reading_box = QWidget()
+        reading_row = QHBoxLayout(self.reading_box)
+        reading_row.setContentsMargins(0, 0, 0, 0)
+        self.bar_reading = QProgressBar()
+        self.bar_reading.setTextVisible(False)
+        self.bar_reading.setFixedHeight(6)
+        self.btn_cancel_reading = QPushButton("İptal")
+        self.btn_cancel_reading.clicked.connect(self._cancel_reading)
+        reading_row.addWidget(self.bar_reading, stretch=1)
+        reading_row.addWidget(self.btn_cancel_reading)
+        self.reading_box.hide()
+        photo_lay.addWidget(self.reading_box)
+
         self.txt_analysis_result = QTextEdit()
         self.txt_analysis_result.setReadOnly(True)
         self.txt_analysis_result.setFixedHeight(130)
@@ -864,6 +977,14 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self._build_entry_form())
         layout.insertWidget(0, photo_card)
+        layout.insertWidget(
+            0,
+            self._page_banner(
+                "Dolaba ne ekliyoruz?",
+                "Etiketin fotoğrafını okutun ya da bilgileri kendiniz yazın.",
+                ("milk", "cheese", "bread", "pepper"),
+            ),
+        )
         layout.addStretch()
         self._refresh_photo_list()
         return scroll
@@ -1322,7 +1443,7 @@ class MainWindow(QMainWindow):
 
     def _reset_detection(self) -> None:
         """Eski fotoğrafın barkodu sonraki ürüne bağlanmasın."""
-        self._expiry_needs_check = False
+        self._cancel_reading()
         self._last_detected_barcode = ""
         self._last_detected_category = "Genel Mutfak"
 
@@ -1353,24 +1474,67 @@ class MainWindow(QMainWindow):
                 "Önce en az bir ürün fotoğrafı ekleyin.",
             )
             return
-        self.lbl_photo_status.setText("Etiket okunuyor, bu biraz sürebilir...")
-        self.lbl_photo_status.repaint()
+        self._cancel_reading()
+        self._read_token += 1
         bundle = ProductPhotoBundle(photos=tuple(self._product_photos))
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            draft = analyze_product_photos(bundle)
-        finally:
-            QApplication.restoreOverrideCursor()
-        self._expiry_needs_check = draft.expiry_iso_hint is None
-        hints_txt = ", ".join(draft.detected_hints) if draft.detected_hints else "Yok"
-        summary = (
-            f"Fotoğraf: {draft.photo_count} | Kategori: {draft.category} | "
-            f"Güven: {draft.confidence} | İpuçları: {hints_txt}"
+        reader = LabelReader(self._read_token, bundle, self)
+        reader.progress.connect(self._on_read_progress)
+        reader.done.connect(self._on_read_done)
+        reader.failed.connect(self._on_read_failed)
+        self._reader = reader
+        self._set_reading(True)
+        self._on_read_progress(self._read_token, 1, len(bundle.photos))
+        reader.start()
+
+    def _set_reading(self, active: bool) -> None:
+        self.reading_box.setVisible(active)
+        has_photos = bool(self._product_photos)
+        self.btn_analyze.setEnabled(has_photos and not active)
+        self.btn_add_photos.setEnabled(not active)
+        self.btn_camera.setEnabled(not active)
+
+    def _on_read_progress(self, token: int, current: int, total: int) -> None:
+        if token != self._read_token:
+            return
+        self.bar_reading.setRange(0, total)
+        self.bar_reading.setValue(current - 1)
+        self.lbl_photo_status.setText(
+            f"{current}/{total} fotoğraf okunuyor. Bu sırada diğer ekranları kullanabilirsiniz."
         )
-        self.lbl_photo_status.setText(summary)
-        detail = draft.summary_text
-        if hasattr(self, "txt_analysis_result"):
-            self.txt_analysis_result.setPlainText(draft.summary_text)
+
+    def _cancel_reading(self) -> None:
+        if self._reader is None:
+            return
+        # Süren fotoğraf arka planda biter, sonucu yok sayılır
+        self._read_token += 1
+        self._reader.requestInterruption()
+        self._reader = None
+        self._set_reading(False)
+        self.lbl_photo_status.setText("Okuma iptal edildi.")
+
+    def _on_read_failed(self, token: int, message: str) -> None:
+        if token != self._read_token:
+            return
+        self._reader = None
+        self._set_reading(False)
+        self.lbl_photo_status.setText(f"Etiket okunamadı: {message}")
+
+    def _on_read_done(self, token: int, draft: PhotoAnalysisDraft) -> None:
+        if token != self._read_token:
+            return
+        self._reader = None
+        self._set_reading(False)
+        self._apply_draft(draft)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._cancel_reading()
+        for reader in self.findChildren(LabelReader):
+            reader.wait()
+        super().closeEvent(event)
+
+    def _apply_draft(self, draft: PhotoAnalysisDraft) -> None:
+        self._expiry_needs_check = draft.expiry_iso_hint is None
+        self.txt_analysis_result.setPlainText(draft.summary_text)
         filled: list[str] = []
         if draft.product_name:
             self.inp_product.setText(draft.product_name)
@@ -1395,13 +1559,11 @@ class MainWindow(QMainWindow):
                 self.inp_unit.setCurrentText(draft.unit_hint)
                 filled.append("miktar")
 
-        if filled:
-            detail = f"{detail}\nOtomatik doldurulan alanlar: {', '.join(filled)}"
+        found = ", ".join(filled) if filled else "bir şey okunamadı"
+        self.lbl_photo_status.setText(f"Dolduruldu: {found}. Etiketle karşılaştırın.")
 
         self._last_detected_category = draft.category or "Genel Mutfak"
         self._last_detected_barcode = draft.barcode
-        self._refresh_photo_list()
-        QMessageBox.information(self, "Fotoğraf Analiz Özeti", detail)
 
     def _handle_add_stock(self) -> None:
         product = self.inp_product.text().strip()
@@ -1415,8 +1577,8 @@ class MainWindow(QMainWindow):
             shown = self.inp_exp.date().toString("dd.MM.yyyy")
             answer = QMessageBox.question(
                 self,
-                "SKT Okunamadı",
-                f"Fotoğraftan tarih okunamadı. {shown} tarihiyle kaydedilsin mi?",
+                "Tarihi Kontrol Edin",
+                f"Son tüketim tarihini girmediniz. {shown} tarihiyle kaydedilsin mi?",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
@@ -1455,6 +1617,8 @@ class MainWindow(QMainWindow):
             )
         self._clear_photos()
         self.inp_unit.setCurrentIndex(0)
+        self.inp_exp.setDate(QDate.currentDate().addDays(7))
+        self._expiry_needs_check = True
         self.reload_data()
         QMessageBox.information(
             self,
@@ -1495,7 +1659,7 @@ class MainWindow(QMainWindow):
         if not accepted:
             return
         try:
-            remove_stock_entry(
+            self._last_removal = remove_stock_entry(
                 product_name=stock.product_name,
                 lot_code=stock.lot_code,
                 quantity=Decimal(str(value)),
@@ -1504,6 +1668,46 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "Stoktan Düşülemedi", str(exc))
             return
+        amount = format_quantity(Decimal(str(value)))
+        self.lbl_undo.setText(f"{stock.product_name}: {amount} {stock.unit} düşüldü.")
+        self.undo_bar.show()
+        self.reload_data()
+
+    def _undo_last_removal(self) -> None:
+        if self._last_removal is None:
+            return
+        try:
+            undo_stock_removal(self._last_removal)
+        except Exception as exc:
+            QMessageBox.warning(self, "Geri Alınamadı", str(exc))
+            return
+        self._last_removal = None
+        self.undo_bar.hide()
+        self.reload_data()
+
+    def _correct_selected_stock(self) -> None:
+        stock = self._selected_stock()
+        if stock is not None:
+            self._correct_stock(stock)
+
+    def _correct_stock(self, stock: StockRow) -> None:
+        dialog = CorrectionDialog(stock, self)
+        if not dialog.exec():
+            return
+        quantity, expires_on_iso = dialog.values()
+        try:
+            correct_stock_entry(
+                product_name=stock.product_name,
+                lot_code=stock.lot_code,
+                quantity=quantity,
+                expires_on_iso=expires_on_iso,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Düzeltilemedi", str(exc))
+            return
+        # Düzeltmeden sonra eski düşümü geri almak miktarı yeniden bozar
+        self._last_removal = None
+        self.undo_bar.hide()
         self.reload_data()
 
     def _review_selected(self, decision: Literal["approved", "rejected"]) -> None:

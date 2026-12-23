@@ -1,6 +1,8 @@
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -10,17 +12,31 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPalette
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.ingredients import INGREDIENTS
 from app.db.base import Base
-from app.ui import art, dashboard_service, household_service, main_window, stock_entry_service
-from app.ui.widgets import ProductCard
+from app.ui import (
+    art,
+    dashboard_service,
+    household_service,
+    label_reader,
+    main_window,
+    stock_entry_service,
+)
+from app.ui.photo_ingest_service import ProductPhotoBundle, analyze_product_photos
+from app.ui.widgets import CorrectionDialog, ProductCard
 
 
 class _FakeMessageBox:
+    StandardButton = QMessageBox.StandardButton
+
+    @staticmethod
+    def question(*_args: object) -> QMessageBox.StandardButton:
+        return QMessageBox.StandardButton.Yes
+
     @staticmethod
     def information(*_args: object) -> None: ...
 
@@ -174,3 +190,48 @@ def test_figures_are_valid_and_match_products() -> None:
     assert art.figure_for_product("Yayla Osmancık Pirinç") == "sack"
     assert art.figure_for_product("Bizim Vatan Tatlı Ketçap") == "ketchup"
     assert art.figure_for_product("Bilinmeyen Şey") == "jar"
+
+
+def test_removal_can_be_undone(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Bulgur")
+    window.inp_qty.setValue(500)
+    window.inp_unit.setCurrentText("g")
+    window._handle_add_stock()
+    window.tbl_stock.selectRow(0)
+    window._remove_selected_stock("consume")
+    window._undo_last_removal()
+    quantity = window.tbl_stock.item(0, 1)
+    assert quantity is not None and quantity.text() == "500 g"
+
+
+def test_label_is_read_in_background(
+    window: main_window.MainWindow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    empty = analyze_product_photos(ProductPhotoBundle())
+    draft = replace(empty, product_name="Kefir", expiry_iso_hint="2027-03-24")
+    monkeypatch.setattr(label_reader, "analyze_product_photos", lambda *_a, **_k: draft)
+    app = QApplication.instance()
+    assert app is not None
+
+    window._product_photos = [tmp_path / "a.jpg"]
+    window._analyze_selected_photos()
+    reader = window._reader
+    assert reader is not None and reader.wait(5000)
+    app.processEvents()
+    assert window.inp_product.text() == "Kefir"
+    assert window.inp_exp.date().toString("yyyy-MM-dd") == "2027-03-24"
+
+    window.inp_product.clear()
+    window._analyze_selected_photos()
+    reader = window._reader
+    window._cancel_reading()
+    assert reader is not None and reader.wait(5000)
+    app.processEvents()
+    assert window.inp_product.text() == ""
+
+
+def test_correction_dialog_returns_values(window: main_window.MainWindow) -> None:
+    row = dashboard_service.StockRow(1, "Süt", "L", Decimal("9.5"), "g", date(2026, 12, 30))
+    dialog = CorrectionDialog(row, window)
+    dialog.spin.setValue(1000)
+    assert dialog.values() == (Decimal("1000.0"), "2026-12-30")

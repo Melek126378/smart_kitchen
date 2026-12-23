@@ -185,6 +185,9 @@ def rebuild_all_projections(session: Session) -> int:
         if expires_at is not None:
             if current.nearest_expiry is None or expires_at < current.nearest_expiry:
                 current.nearest_expiry = expires_at
+        if current.quantity <= Decimal("0"):
+            # Parti bitti: sonraki alış eski SKT'yi miras almasın
+            current.nearest_expiry = None
 
     count = 0
     for (household_id, product_id, lot_key), info in state.items():

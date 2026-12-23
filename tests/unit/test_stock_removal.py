@@ -8,7 +8,13 @@ from app.db.base import Base
 from app.db.models import StockLedger
 from app.ledger.service import verify_ledger_chain
 from app.ui.dashboard_service import load_dashboard_snapshot
-from app.ui.stock_entry_service import add_stock_entry, format_quantity, remove_stock_entry
+from app.ui.stock_entry_service import (
+    add_stock_entry,
+    correct_stock_entry,
+    format_quantity,
+    remove_stock_entry,
+    undo_stock_removal,
+)
 
 
 def _session_with_stock(quantity: str = "3", unit: str = "adet") -> Session:
@@ -75,3 +81,36 @@ def test_adding_other_unit_to_same_lot_converts_or_fails() -> None:
 
 def test_format_quantity() -> None:
     assert [format_quantity(Decimal(v)) for v in ("1.000", "0.500", "100")] == ["1", "0,5", "100"]
+
+
+def test_undo_restores_quantity_and_expiry_once() -> None:
+    session = _session_with_stock()
+    removed = remove_stock_entry(
+        product_name="Süt", lot_code="L-01", quantity=Decimal("3"), session=session
+    )
+    session.commit()
+    first = undo_stock_removal(removed, session=session)
+    assert undo_stock_removal(removed, session=session) == first
+    session.commit()
+
+    [row] = load_dashboard_snapshot(session=session).stock_rows
+    assert row.quantity == Decimal("3")
+    assert row.expires_on is not None and row.expires_on.isoformat() == "2027-03-24"
+
+
+def test_correction_can_move_expiry_later() -> None:
+    session = _session_with_stock()
+    correct_stock_entry(
+        product_name="Süt",
+        lot_code="L-01",
+        quantity=Decimal("2"),
+        expires_on_iso="2027-06-01",
+        session=session,
+    )
+    session.commit()
+
+    [row] = load_dashboard_snapshot(session=session).stock_rows
+    assert row.quantity == Decimal("2")
+    assert row.expires_on is not None and row.expires_on.isoformat() == "2027-06-01"
+    session.expire_all()
+    assert verify_ledger_chain(session) is True

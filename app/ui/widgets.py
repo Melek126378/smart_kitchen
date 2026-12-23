@@ -1,9 +1,15 @@
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
+    QDateEdit,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,6 +25,50 @@ from app.ui.dashboard_service import StockRow, expiry_status, freshness_percent
 from app.ui.stock_entry_service import format_quantity
 
 
+class CorrectionDialog(QDialog):
+    """Yanlış girilmiş miktar ve son tüketim tarihini düzeltir."""
+
+    def __init__(self, stock: StockRow, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Düzelt")
+        self.setMinimumWidth(360)
+        self.spin = QDoubleSpinBox()
+        self.spin.setDecimals(3)
+        self.spin.setRange(0.001, 99999.0)
+        self.spin.setValue(float(stock.quantity))
+        self.spin.setSuffix(f" {stock.unit}")
+        self.date_edit = QDateEdit()
+        self.date_edit.setDisplayFormat("dd.MM.yyyy")
+        self.date_edit.setCalendarPopup(True)
+        if stock.expires_on is not None:
+            expires = stock.expires_on
+            self.date_edit.setDate(QDate(expires.year, expires.month, expires.day))
+        else:
+            self.date_edit.setDate(QDate.currentDate())
+
+        title = QLabel(stock.product_name)
+        title.setObjectName("CardName")
+        title.setWordWrap(True)
+        form = QFormLayout()
+        form.addRow("Dolaptaki miktar", self.spin)
+        form.addRow("Son tüketim", self.date_edit)
+        buttons = QDialogButtonBox()
+        save = buttons.addButton("Kaydet", QDialogButtonBox.ButtonRole.AcceptRole)
+        save.setProperty("tone", "primary")
+        buttons.addButton("Vazgeç", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(12)
+        lay.addWidget(title)
+        lay.addLayout(form)
+        lay.addWidget(buttons)
+
+    def values(self) -> tuple[Decimal, str]:
+        quantity = Decimal(str(round(self.spin.value(), 3)))
+        return quantity, self.date_edit.date().toString("yyyy-MM-dd")
+
+
 class ProductCard(QFrame):
     def __init__(
         self,
@@ -26,6 +76,7 @@ class ProductCard(QFrame):
         today: date,
         on_consume: Callable[[StockRow], None],
         on_spoiled: Callable[[StockRow], None],
+        on_correct: Callable[[StockRow], None],
     ) -> None:
         super().__init__()
         self.setObjectName("ProductCard")
@@ -66,7 +117,13 @@ class ProductCard(QFrame):
         note = QLabel(status if stock.expires_on else "Tarih yok")
         note.setObjectName("CardStatus")
         note.setProperty("level", level)
-        lay.addWidget(note)
+        note_row = QHBoxLayout()
+        note_row.addWidget(note, stretch=1)
+        correct = QPushButton("Düzelt")
+        correct.setProperty("link", "true")
+        correct.clicked.connect(lambda: on_correct(stock))
+        note_row.addWidget(correct)
+        lay.addLayout(note_row)
         lay.addStretch()
 
         buttons = QHBoxLayout()
@@ -87,7 +144,7 @@ class CardGrid(QWidget):
     """Kartları pencere genişliğine göre sütunlara böler."""
 
     MIN_CARD_WIDTH = 184
-    CARD_HEIGHT = 232
+    CARD_HEIGHT = 222
     GAP = 12
 
     def __init__(self, parent: QWidget | None = None) -> None:
