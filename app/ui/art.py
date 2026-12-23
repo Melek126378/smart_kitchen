@@ -130,6 +130,9 @@ FIGURES: dict[str, str] = {
 <rect x="4" y="19" width="40" height="6" rx="3" fill="#C98A4B"/>
 <path d="M17 28l1 10M24 28v10M31 28l-1 10" stroke="#C98A4B" stroke-width="2.500"
  stroke-linecap="round"/>""",
+    "nav_menu": """
+<path d="M10 9h28v32H10zM10 18h28M17 5v7M31 5v7M17 26h14M17 33h8" fill="none"
+ stroke="#E6EEE8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>""",
     "nav_shopping": """
 <path d="M7 20h34l-4 21H11zM16 20l5-12M32 20L27 8M20 27v7M28 27v7" fill="none"
  stroke="#E6EEE8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>""",

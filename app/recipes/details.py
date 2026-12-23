@@ -1,9 +1,11 @@
 """Yerleşik tariflerin 4 kişilik miktarları ve yapılışları."""
 
+import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 BASE_SERVINGS = 4
+_LIQUID_RE = re.compile(r"(\d+(?:,\d+)?) (ml|litre)")
 
 
 @dataclass(frozen=True)
@@ -11,6 +13,21 @@ class RecipeDetail:
     amounts: dict[str, tuple[Decimal, str]]
     pantry: str
     steps: tuple[str, ...]
+
+
+def scale_step(step: str, servings: int) -> str:
+    """Adımdaki su miktarını kişi sayısına uyarlar: 4 kişide 450 ml, 2 kişide 225 ml."""
+
+    def _scaled(match: re.Match[str]) -> str:
+        value = Decimal(match.group(1).replace(",", ".")) * servings / BASE_SERVINGS
+        size = Decimal("25") if match.group(2) == "ml" else Decimal("0.05")
+        value = (value / size).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * size
+        text = f"{value:f}"
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return f"{text.replace('.', ',')} {match.group(2)}"
+
+    return _LIQUID_RE.sub(_scaled, step)
 
 
 def _detail(amounts: str, pantry: str, *steps: str) -> RecipeDetail:

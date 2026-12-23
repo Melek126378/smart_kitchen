@@ -39,6 +39,7 @@ class RankedRecipe:
     missing: tuple[str, ...] = ()
     prep_minutes: int = 0
     uses_expiring: bool = False
+    servings: int | None = None  # dolaptakinin yettiği kişi sayısı, biliniyorsa
 
 
 def compute_diversity_score(

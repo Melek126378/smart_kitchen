@@ -25,6 +25,7 @@ from app.ui import (
     household_service,
     label_reader,
     main_window,
+    menu_service,
     shopping_service,
     stock_entry_service,
     summary_service,
@@ -69,6 +70,7 @@ def window(
     monkeypatch.setattr(summary_service, "SessionLocal", factory)
     monkeypatch.setattr(cooking_service, "SessionLocal", factory)
     monkeypatch.setattr(shopping_service, "SessionLocal", factory)
+    monkeypatch.setattr(menu_service, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -323,3 +325,23 @@ def test_missing_ingredient_goes_to_list_and_then_to_fridge(
     window._handle_add_stock()
     assert shopping_service.load_shopping_list() == []
     assert {row.product_name for row in window._snapshot.stock_rows} == {"Pirinç", "Tereyağı"}
+
+
+def test_daily_menu_is_created_cooked_and_undone(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Yumurta")
+    window.inp_qty.setValue(10)
+    window._handle_add_stock()
+    assert window.fridge_only_grid.count() == 1
+
+    window._create_menu(False)
+    breakfast = window._menu_views[0]
+    assert breakfast.meal is not None and breakfast.recipe is not None
+    assert breakfast.recipe.title == "Sade Omlet"
+
+    amounts = CookDialog(list(breakfast.plans), window).amounts()
+    window._finish_cooking(breakfast.recipe.title, amounts, "breakfast")
+    meal = window._menu_views[0].meal
+    assert meal is not None and meal.cooked
+    window._undo_last_removal()
+    meal = window._menu_views[0].meal
+    assert meal is not None and not meal.cooked

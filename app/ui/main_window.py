@@ -67,6 +67,15 @@ from app.ui.dashboard_service import (
 )
 from app.ui.household_service import load_household_allergens, save_household_allergens
 from app.ui.label_reader import LabelReader
+from app.ui.menu_service import (
+    MealView,
+    create_today_menu,
+    load_fridge_only,
+    load_today_menu,
+    menu_view,
+    set_meal_cooked,
+)
+from app.ui.menu_view import DailyMenuView
 from app.ui.photo_ingest_service import PhotoAnalysisDraft, ProductPhotoBundle
 from app.ui.recipe_dialogs import CookDialog, RecipeDialog
 from app.ui.shopping_service import (
@@ -466,12 +475,13 @@ QProgressBar[level="expired"]::chunk {
     _PAGE_FRIDGE,
     _PAGE_ADD,
     _PAGE_RECIPES,
+    _PAGE_MENU,
     _PAGE_SHOPPING,
     _PAGE_SUMMARY,
     _PAGE_SETTINGS,
     _PAGE_SECURITY,
     _PAGE_DEMO,
-) = range(8)
+) = range(9)
 
 _STOCK_ROW_HEIGHT = 36
 _STATUS_COLORS = {"expired": ("#F6D9D5", "#7A2A23"), "soon": ("#FBE8C8", "#7A4A12")}
@@ -492,6 +502,9 @@ class MainWindow(QMainWindow):
         self._reader: LabelReader | None = None
         self._last_removal: tuple[int, ...] = ()
         self._buying: ShoppingRow | None = None
+        self._menu_views: list[MealView] = []
+        self._menu_variation = 0
+        self._cooked_slot: str | None = None
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
         self._hero_target = _PAGE_ADD
@@ -512,6 +525,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._build_fridge_page())
         self.stack.addWidget(self._build_add_page())
         self.stack.addWidget(self._build_recipes_page())
+        self.stack.addWidget(self._build_menu_page())
         self.stack.addWidget(self._build_shopping_page())
         self.stack.addWidget(self._build_overview_page())
         self.stack.addWidget(self._build_settings_page())
@@ -546,6 +560,7 @@ class MainWindow(QMainWindow):
             ("Dolabım", "nav_fridge", _PAGE_FRIDGE),
             ("Ürün Ekle", "nav_camera", _PAGE_ADD),
             ("Tarifler", "nav_recipes", _PAGE_RECIPES),
+            ("Günlük Menü", "nav_menu", _PAGE_MENU),
             ("Alışveriş", "nav_shopping", _PAGE_SHOPPING),
             ("Özet", "nav_summary", _PAGE_SUMMARY),
             ("Ayarlar", "nav_settings", _PAGE_SETTINGS),
@@ -843,9 +858,88 @@ class MainWindow(QMainWindow):
                 ("tomato", "egg", "pasta", "onion"),
             )
         )
+        layout.addWidget(self._build_fridge_only_card())
         layout.addWidget(self._build_recipe_card())
         layout.addStretch()
         return scroll
+
+    def _build_fridge_only_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(
+            self._section_label(
+                "Hiçbir Şey Almadan",
+                "Miktarı da yeten tarifler ve dolabınıza göre fikirler. "
+                "Tuz, su, yağ ve baharat evde var sayılır.",
+            )
+        )
+        box = QWidget()
+        self.fridge_only_grid = QGridLayout(box)
+        self.fridge_only_grid.setContentsMargins(0, 0, 0, 0)
+        self.fridge_only_grid.setSpacing(10)
+        self.fridge_only_grid.setColumnStretch(0, 1)
+        self.fridge_only_grid.setColumnStretch(1, 1)
+        lay.addWidget(box)
+        return card
+
+    def _build_menu_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Günün menüsü",
+                "Dolabınızdakiler üç öğüne paylaştırılır, aynı malzeme iki kez sayılmaz.",
+                ("egg", "pasta", "chicken", "tomato"),
+            )
+        )
+        self.menu_view = DailyMenuView(self._create_menu, self._open_meal, self._shop_for_menu)
+        layout.addWidget(self.menu_view)
+        layout.addStretch()
+        return scroll
+
+    def _refresh_menu(self) -> None:
+        rows = self._snapshot.stock_rows if self._snapshot is not None else []
+        self._menu_views = menu_view(load_today_menu(), rows, date.today())
+        self.menu_view.show_menu(self._menu_views)
+
+    def _create_menu(self, allow_missing: bool) -> None:
+        if self._snapshot is None:
+            return
+        planned = any(view.meal is not None for view in self._menu_views)
+        self._menu_variation = self._menu_variation + 1 if planned else 0
+        try:
+            create_today_menu(
+                self._snapshot.stock_rows,
+                self.menu_view.spin_servings.value(),
+                allow_missing=allow_missing,
+                variation=self._menu_variation,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Menü Oluşturulamadı", str(exc))
+            return
+        self.reload_data()
+        if not any(view.meal is not None for view in self._menu_views):
+            QMessageBox.information(
+                self,
+                "Menü Çıkmadı",
+                "Dolaptakiler tek başına bir öğüne yetmiyor. \"Birkaç eksik olabilir\" "
+                "seçeneğini açıp yeniden deneyin ya da dolaba temel malzeme ekleyin.",
+            )
+
+    def _open_meal(self, view: MealView) -> None:
+        if view.recipe is not None and view.meal is not None:
+            self._open_recipe(view.recipe, None if view.meal.cooked else view.slot)
+
+    def _shop_for_menu(self) -> None:
+        items = [
+            (ingredient_name(plan.token).capitalize(), plan.to_buy, plan.unit)
+            for view in self._menu_views
+            for plan in view.plans
+            if plan.to_buy > 0
+        ]
+        if items and self._add_to_shopping(items):
+            self._set_active_tab(_PAGE_SHOPPING)
 
     def _build_recipe_card(self) -> QFrame:
         card = QFrame()
@@ -854,8 +948,8 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.addWidget(
             self._section_label(
-                "Dolaptakilerle Ne Pişer?",
-                "Miktar ve yapılış için tarifi açın. Tuz, su, yağ ve baharat evde var sayılır.",
+                "Az Eksikle Yapılabilenler",
+                "Dolapta en az bir malzemesi olan tarifler. Eksikleri listeye ekleyebilirsiniz.",
             )
         )
         self.recipe_box = QWidget()
@@ -884,7 +978,14 @@ class MainWindow(QMainWindow):
         title = QLabel(recipe.title)
         title.setObjectName("RecipeTitle")
         title.setWordWrap(True)
-        chip = QLabel(f"{len(recipe.missing)} eksik" if recipe.missing else "Hepsi var")
+        household = self._snapshot.servings if self._snapshot is not None else 0
+        if recipe.missing:
+            chip_text = f"{len(recipe.missing)} eksik"
+        elif recipe.servings is not None and recipe.servings < household:
+            chip_text = f"{recipe.servings} kişiye yeter"
+        else:
+            chip_text = "Hepsi var"
+        chip = QLabel(chip_text)
         chip.setProperty("chip", "warn" if recipe.missing else "ok")
         top.addWidget(title, stretch=1)
         top.addWidget(chip, alignment=Qt.AlignmentFlag.AlignTop)
@@ -903,17 +1004,17 @@ class MainWindow(QMainWindow):
             lay.addWidget(line)
         lay.addStretch()
         open_button = QPushButton("Tarifi Aç")
-        open_button.clicked.connect(lambda: self._open_recipe(recipe))
+        open_button.clicked.connect(lambda: self._open_recipe(recipe, None))
         lay.addWidget(open_button, alignment=Qt.AlignmentFlag.AlignLeft)
         return tile
 
-    def _open_recipe(self, recipe: RankedRecipe) -> None:
+    def _open_recipe(self, recipe: RankedRecipe, slot: str | None) -> None:
         if self._snapshot is None:
             return
         dialog = RecipeDialog(
             recipe,
             self._snapshot.stock_rows,
-            self._snapshot.servings,
+            recipe.servings or self._snapshot.servings,
             self,
             on_shop=self._add_to_shopping,
         )
@@ -921,43 +1022,67 @@ class MainWindow(QMainWindow):
             return
         confirm = CookDialog(dialog.plans, self)
         if confirm.exec():
-            self._finish_cooking(recipe.title, confirm.amounts())
+            self._finish_cooking(recipe.title, confirm.amounts(), slot)
 
-    def _finish_cooking(self, title: str, amounts: list[tuple[StockRow, Decimal]]) -> None:
+    def _finish_cooking(
+        self, title: str, amounts: list[tuple[StockRow, Decimal]], slot: str | None = None
+    ) -> None:
         try:
             removed = cook_with(amounts)
         except Exception as exc:
             QMessageBox.warning(self, "Stoktan Düşülemedi", str(exc))
             return
+        if slot is not None:
+            set_meal_cooked(slot, True)
         if removed:
             self._show_undo(removed, f"{title} için {len(removed)} ürün dolaptan düşüldü.")
+            self._cooked_slot = slot
         self.reload_data()
         self._set_active_tab(_PAGE_FRIDGE)
 
     def _show_undo(self, ledger_ids: tuple[int, ...], text: str) -> None:
         self._last_removal = ledger_ids
+        self._cooked_slot = None
         self.lbl_undo.setText(text)
         self.undo_bar.show()
 
-    def _show_recipes(self, recipes: list[RankedRecipe]) -> None:
-        while self.recipe_grid.count():
-            item = self.recipe_grid.takeAt(0)
+    @staticmethod
+    def _clear_grid(grid: QGridLayout) -> None:
+        while grid.count():
+            item = grid.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
+
+    def _fill_recipe_grid(
+        self, grid: QGridLayout, recipes: list[RankedRecipe], empty_text: str
+    ) -> None:
+        self._clear_grid(grid)
         if not recipes:
-            empty = QLabel(
-                "Dolaptakilere uyan tarif yok. Pirinç, yumurta, domates gibi temel "
-                "malzemeler ekledikçe öneriler burada görünür."
-            )
+            empty = QLabel(empty_text)
             empty.setObjectName("EmptyState")
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.recipe_grid.addWidget(empty, 0, 0, 1, 2)
+            grid.addWidget(empty, 0, 0, 1, 2)
             return
         for idx, recipe in enumerate(recipes):
-            self.recipe_grid.addWidget(self._recipe_tile(recipe), idx // 2, idx % 2)
+            grid.addWidget(self._recipe_tile(recipe), idx // 2, idx % 2)
+
+    def _show_recipes(self, recipes: list[RankedRecipe], rows: list[StockRow]) -> None:
+        ready = load_fridge_only(rows)
+        self._fill_recipe_grid(
+            self.fridge_only_grid,
+            ready,
+            "Dolaptakiler henüz tek başına bir yemeğe yetmiyor. Yumurta, pirinç, makarna veya "
+            "patates eklediğinizde burada fikir çıkar.",
+        )
+        shown = {recipe.recipe_id for recipe in ready}
+        self._fill_recipe_grid(
+            self.recipe_grid,
+            [recipe for recipe in recipes if recipe.recipe_id not in shown],
+            "Şu an az eksikle yapılabilecek başka tarif yok.",
+        )
 
     def _show_stock(self, rows: list[StockRow]) -> None:
         today = date.today()
@@ -1298,12 +1423,7 @@ class MainWindow(QMainWindow):
             self._show_custom_allergens()
 
     def _show_custom_allergens(self) -> None:
-        while self.custom_grid.count():
-            item = self.custom_grid.takeAt(0)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                widget.hide()
-                widget.deleteLater()
+        self._clear_grid(self.custom_grid)
         for idx, name in enumerate(self._custom_allergens):
             chip = QPushButton(f"{name}  ×")
             chip.setProperty("chip", "remove")
@@ -1460,10 +1580,12 @@ class MainWindow(QMainWindow):
     def reload_data(self, *, outage_hours: int = 6) -> None:
         snap = load_dashboard_snapshot(outage_hours=outage_hours, use_ollama=False)
         self._snapshot = snap
+        self.menu_view.spin_servings.setValue(snap.servings)
         self.lbl_household.setText(f"Hane: {snap.household_name}")
 
         self._show_stock(snap.stock_rows)
-        self._show_recipes(snap.recipes)
+        self._show_recipes(snap.recipes, snap.stock_rows)
+        self._refresh_menu()
         allergen_names = [allergen_label(code) for code in load_household_allergens()]
         self.lbl_allergen_note.setText(
             f"Elenen alerjenler: {', '.join(allergen_names)}. Paketli ürünün etiketine de bakın."
@@ -1832,6 +1954,8 @@ class MainWindow(QMainWindow):
             return
         try:
             undo_removals(self._last_removal)
+            if self._cooked_slot is not None:
+                set_meal_cooked(self._cooked_slot, False)
         except Exception as exc:
             QMessageBox.warning(self, "Geri Alınamadı", str(exc))
             return

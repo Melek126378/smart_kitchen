@@ -18,8 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.ingredients import ingredient_name
-from app.recipes.details import RECIPE_DETAILS
+from app.recipes.details import scale_step
 from app.recipes.engine import RankedRecipe
+from app.recipes.ideas import recipe_detail
 from app.ui.art import Figure, figure_for_token
 from app.ui.cooking_service import IngredientPlan, plan_cooking
 from app.ui.dashboard_service import StockRow
@@ -118,7 +119,9 @@ class RecipeDialog(QDialog):
         self._on_shop = on_shop
         self._shopped = False
         self.plans: list[IngredientPlan] = []
-        detail = RECIPE_DETAILS[recipe.recipe_id]
+        detail = recipe_detail(recipe.recipe_id)
+        self._steps = detail.steps
+        self.step_labels: list[QLabel] = []
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
@@ -166,7 +169,9 @@ class RecipeDialog(QDialog):
             badge.setFixedSize(28, 28)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             line.addWidget(badge, alignment=Qt.AlignmentFlag.AlignTop)
-            line.addWidget(_label(step, "StepText"), stretch=1)
+            label = _label(step, "StepText")
+            self.step_labels.append(label)
+            line.addWidget(label, stretch=1)
             body_lay.addLayout(line)
         body_lay.addStretch()
         scroll.setWidget(body)
@@ -192,6 +197,8 @@ class RecipeDialog(QDialog):
         self.plans = plan_cooking(
             self._recipe.recipe_id, self.spin_servings.value(), self._rows, date.today()
         )
+        for label, step in zip(self.step_labels, self._steps, strict=True):
+            label.setText(scale_step(step, self.spin_servings.value()))
         if self._list is not None:
             self._ingredients.removeWidget(self._list)
             self._list.hide()

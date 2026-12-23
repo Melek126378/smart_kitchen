@@ -5,6 +5,8 @@
 - **Dolabım:** Ürün kartları, raflarında gerçek ürünlerin figürleri duran buzdolabı, arama, Tüket, Bozuldu, Düzelt ve Geri Al.
 - **Etiket okuma:** Arka planda çalışıyor ve iptal edilebiliyor. SKT etikete göre seçiliyor, noktalı baskı çoğunluk oyuyla okunuyor.
 - **Tarifler:** 18 yerleşik tarif, kişi sayısına göre miktar, yapılış adımları ve onaylı stok düşme.
+- **Hiçbir şey almadan:** Miktarı yeten tarifler ve dolaptaki malzemeye göre biçim alan 9 kalıptan fikirler.
+- **Günlük menü:** Üç öğün, malzemeyi öğünler arasında paylaştırır; pişirilen öğün işaretlenir.
 - **Alışveriş listesi:** Tarifteki eksikler, biten ürünler ve listeden dolaba aktarma.
 - **Alerjenler:** 14 hazır alerjen, kullanıcının eklediği alerjenler ve ürün kartı uyarıları.
 - **Özet:** Son 30 günde kullanılan ve bozulanlar, önce tüketilecekler, kesintide soğuk kalması gerekenler.

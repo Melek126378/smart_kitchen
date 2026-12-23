@@ -80,7 +80,9 @@ def main() -> None:
                 qt.processEvents()
             widget.grab().save(str(OUTPUT / f"{name}.png"))
 
+        window._create_menu(True)
         for page, name in (
+            (ui._PAGE_MENU, "menu"),
             (ui._PAGE_FRIDGE, "dolabim"),
             (ui._PAGE_RECIPES, "tarifler"),
             (ui._PAGE_SHOPPING, "alisveris"),

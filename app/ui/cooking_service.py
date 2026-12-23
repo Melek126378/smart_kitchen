@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 from app.core.ingredients import tokens_for_product
 from app.core.unit_converter import UnitConversionError, convert_quantity
 from app.db.session import SessionLocal
-from app.recipes.details import BASE_SERVINGS, RECIPE_DETAILS
+from app.recipes.details import BASE_SERVINGS
+from app.recipes.ideas import recipe_detail
 from app.ui.dashboard_service import StockRow
 from app.ui.stock_entry_service import format_quantity, remove_stock_entry, undo_stock_removal
 
@@ -73,7 +74,7 @@ def plan_cooking(
 ) -> list[IngredientPlan]:
     """Her malzeme için, tarihi en yakın partiden başlayarak ne kadar düşüleceğini önerir."""
     plans: list[IngredientPlan] = []
-    for token, (base, unit) in RECIPE_DETAILS[recipe_id].amounts.items():
+    for token, (base, unit) in recipe_detail(recipe_id).amounts.items():
         need = scaled_amount(base, unit, servings)
         need_text = f"{format_quantity(need)} {unit}"
         usable = [
@@ -81,6 +82,7 @@ def plan_cooking(
             for row in rows
             if token in tokens_for_product(row.product_name)
             and (row.expires_on is None or row.expires_on >= today)
+            and not row.allergens
         ]
         uses: list[StockUse] = []
         covered = _ZERO  # ihtiyacın karşılanan oranı

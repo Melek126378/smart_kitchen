@@ -1,4 +1,5 @@
 from app.db.base import Base
+from app.db.models.daily_menu import DailyMenu
 from app.db.models.household import Household
 from app.db.models.ledger import CurrentStockProjection, StockLedger
 from app.db.models.lineage import LotLineage
@@ -14,6 +15,7 @@ __all__ = [
     "ProductVariant",
     "AllergenCatalog",
     "DrugFoodRule",
+    "DailyMenu",
     "Household",
     "StockLedger",
     "CurrentStockProjection",
