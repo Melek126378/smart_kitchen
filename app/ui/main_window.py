@@ -331,6 +331,39 @@ QPushButton[chip="remove"] {
     border-radius: 12px;
     padding: 5px 12px;
 }
+QScrollBar:vertical {
+    background: transparent;
+    border: none;
+    width: 12px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background-color: #C9C0AE;
+    border-radius: 4px;
+    min-height: 40px;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: #8FAE9A;
+}
+QScrollBar:horizontal {
+    background: transparent;
+    border: none;
+    height: 12px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    background-color: #C9C0AE;
+    border-radius: 4px;
+    min-width: 40px;
+}
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+    border: none;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
 QFrame#Sidebar {
     background-color: #2F4A3A;
     border: none;
