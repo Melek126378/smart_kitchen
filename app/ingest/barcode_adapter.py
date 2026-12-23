@@ -24,7 +24,8 @@ class BarcodeLookupResult:
     source: str
 
 
-_EAN_RE = re.compile(r"(?<!\d)(86[89]\d{10}|\d{13})(?!\d)")
+# Barkod altındaki yazım boşluklu olabilir ("8 682214 709058"); satır sonu birleştirilmez.
+_EAN_RE = re.compile(r"(?<!\d)\d(?:[ \t]?\d){12}(?!\d)")
 
 _LOCAL_CATALOG: dict[str, BarcodeCatalogEntry] = {
     "8682214709058": BarcodeCatalogEntry(
@@ -48,12 +49,19 @@ def normalize_barcode(raw: str) -> str:
     return re.sub(r"\D+", "", raw)
 
 
+def has_valid_ean13_checksum(code: str) -> bool:
+    if len(code) != 13 or not code.isdigit():
+        return False
+    total = sum(int(ch) * (3 if idx % 2 else 1) for idx, ch in enumerate(code[:12]))
+    return (10 - total % 10) % 10 == int(code[12])
+
+
 def extract_barcodes_from_text(text: str) -> tuple[str, ...]:
-    compact = re.sub(r"(?<=\d)\s+(?=\d)", "", text)
+    """OCR metnindeki EAN-13 kodları; kontrol hanesi tutmayanlar yanlış okuma sayılır."""
     found: list[str] = []
-    for match in _EAN_RE.finditer(compact):
-        code = normalize_barcode(match.group(1))
-        if len(code) in (8, 12, 13, 14) and code not in found:
+    for match in _EAN_RE.finditer(text):
+        code = normalize_barcode(match.group(0))
+        if has_valid_ean13_checksum(code) and code not in found:
             found.append(code)
     return tuple(found)
 

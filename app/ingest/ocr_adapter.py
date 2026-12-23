@@ -1,7 +1,13 @@
+import re
 from dataclasses import dataclass
+from datetime import date
 from importlib import import_module
 from pathlib import Path
 from typing import Any
+
+from app.ingest.label_regions import read_net_quantity, read_stamped_date
+
+_DATE_HINT_RE = re.compile(r"\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}")
 
 
 @dataclass(frozen=True)
@@ -11,6 +17,8 @@ class OcrExtractionResult:
     confidence: float
     backend: str
     error: str | None = None
+    stamped_expiry_iso: str | None = None
+    net_quantity: str = ""
 
 
 def _try_import(module_name: str) -> Any | None:
@@ -61,6 +69,17 @@ def _resolve_ocr_lang() -> str | None:
     return None
 
 
+def _read_regions(cv2: Any, tess: Any, image: Any, text: str) -> tuple[str | None, str]:
+    """Ek okumalar isteğe bağlıdır; başarısız olursa ana metin korunur."""
+    try:
+        stamped = None
+        if not _DATE_HINT_RE.search(text):
+            stamped = read_stamped_date(cv2, tess, image, date.today())
+        return (stamped.isoformat() if stamped else None, read_net_quantity(cv2, tess, image))
+    except Exception:
+        return (None, "")
+
+
 def _clean_ocr_lines(raw_text: str) -> str:
     lines = [
         " ".join(line.split())
@@ -88,7 +107,8 @@ def extract_receipt_text_optional(
     cv2 = _try_import("cv2")
     pytesseract = _try_import("pytesseract")
     _apply_tesseract_cmd(pytesseract)
-    if cv2 is None or pytesseract is None:
+    np = _try_import("numpy")
+    if cv2 is None or pytesseract is None or np is None:
         return OcrExtractionResult(
             status="unavailable",
             text=fallback_text,
@@ -98,7 +118,9 @@ def extract_receipt_text_optional(
         )
 
     try:
-        image = cv2.imread(str(image_path))
+        # cv2.imread Windows'ta Türkçe karakterli yolları açamaz; baytlardan çözülür.
+        data = np.fromfile(str(image_path), dtype=np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
         if image is None:
             return OcrExtractionResult(
                 status="decode_error",
@@ -157,6 +179,8 @@ def extract_receipt_text_optional(
                 candidates.append((len(otsu_cleaned), otsu_cleaned))
 
         warning: str | None = None
+        plain_text = max(candidates, key=lambda item: item[0])[1] if candidates else ""
+        stamped_iso, net_quantity = _read_regions(cv2, pytesseract, image, plain_text)
         if candidates:
             _, best_text = max(candidates, key=lambda item: item[0])
             if mean_luma > 220:
@@ -168,6 +192,8 @@ def extract_receipt_text_optional(
                 confidence=round(conf, 2),
                 backend="opencv+tesseract",
                 error=warning,
+                stamped_expiry_iso=stamped_iso,
+                net_quantity=net_quantity,
             )
 
         if mean_luma > 225 or std_luma < 22:
@@ -181,6 +207,8 @@ def extract_receipt_text_optional(
             confidence=0.0,
             backend="opencv+tesseract",
             error=warning,
+            stamped_expiry_iso=stamped_iso,
+            net_quantity=net_quantity,
         )
     except Exception as exc:  # pragma: no cover
         return OcrExtractionResult(

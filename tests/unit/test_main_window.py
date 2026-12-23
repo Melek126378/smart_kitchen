@@ -1,4 +1,5 @@
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,10 @@ class _FakeInputDialog:
         return 200.0, True
 
 
-def test_add_and_consume_from_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.fixture
+def window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[main_window.MainWindow]:
     _app = QApplication.instance() or QApplication([])
     engine = create_engine(f"sqlite:///{(tmp_path / 'ui.db').as_posix()}", future=True)
     Base.metadata.create_all(bind=engine)
@@ -38,7 +42,13 @@ def test_add_and_consume_from_window(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
-    window = main_window.MainWindow()
+    win = main_window.MainWindow()
+    yield win
+    win.close()
+    engine.dispose()
+
+
+def test_add_and_consume_from_window(window: main_window.MainWindow) -> None:
     window.inp_product.setText("Pirinç")
     window.inp_lot.setText("L-7")
     window.inp_qty.setValue(500)
@@ -54,5 +64,8 @@ def test_add_and_consume_from_window(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     window._remove_selected_stock("consume")
     assert cells() == ["Pirinç", "L-7", "300 g"]
 
-    window.close()
-    engine.dispose()
+
+def test_barcode_is_forgotten_when_photos_are_cleared(window: main_window.MainWindow) -> None:
+    window._last_detected_barcode = "8682214709058"
+    window._clear_photos()
+    assert window._last_detected_barcode == ""

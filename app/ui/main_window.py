@@ -35,7 +35,6 @@ from PySide6.QtWidgets import (
 
 from app.ingest.barcode_adapter import (
     BarcodeCatalogEntry,
-    extract_barcodes_from_text,
     save_catalog_entry,
 )
 from app.ui.camera_dialog import CameraCaptureDialog
@@ -171,6 +170,7 @@ class MainWindow(QMainWindow):
         self._snapshot: DashboardSnapshot | None = None
         self._product_photos: list[Path] = []
         self._last_detected_barcode: str = ""
+        self._expiry_needs_check = False
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
 
@@ -411,6 +411,7 @@ class MainWindow(QMainWindow):
         self.inp_exp.setDisplayFormat("dd.MM.yyyy")
         self.inp_exp.setCalendarPopup(True)
         self.inp_exp.setDate(QDate.currentDate().addDays(7))
+        self.inp_exp.dateChanged.connect(self._mark_expiry_checked)
         self.btn_add_stock = QPushButton("Deftere Ekle")
         self.btn_add_stock.setProperty("tone", "primary")
         self.btn_add_stock.clicked.connect(self._handle_add_stock)
@@ -868,11 +869,22 @@ class MainWindow(QMainWindow):
         if row < 0 or row >= len(self._product_photos):
             return
         self._product_photos.pop(row)
+        self._reset_detection()
         self._refresh_photo_list()
         self.lbl_photo_status.setText(f"Toplam {len(self._product_photos)} fotoğraf kaldı.")
 
+    def _mark_expiry_checked(self, _date: QDate) -> None:
+        self._expiry_needs_check = False
+
+    def _reset_detection(self) -> None:
+        """Eski fotoğrafın barkodu sonraki ürüne bağlanmasın."""
+        self._expiry_needs_check = False
+        self._last_detected_barcode = ""
+        self._last_detected_category = "Genel Mutfak"
+
     def _clear_photos(self) -> None:
         self._product_photos.clear()
+        self._reset_detection()
         self._refresh_photo_list()
         self.lbl_photo_status.setText("Fotoğraf listesi temizlendi.")
         self.txt_analysis_result.clear()
@@ -898,7 +910,12 @@ class MainWindow(QMainWindow):
             )
             return
         bundle = ProductPhotoBundle(photos=tuple(self._product_photos))
-        draft = analyze_product_photos(bundle)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            draft = analyze_product_photos(bundle)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._expiry_needs_check = draft.expiry_iso_hint is None
         hints_txt = ", ".join(draft.detected_hints) if draft.detected_hints else "Yok"
         summary = (
             f"Fotoğraf: {draft.photo_count} | Kategori: {draft.category} | "
@@ -923,13 +940,20 @@ class MainWindow(QMainWindow):
             if parsed.isValid():
                 self.inp_exp.setDate(parsed)
                 filled.append("SKT")
+        if draft.unit_hint != "adet":
+            try:
+                self.inp_qty.setValue(float(draft.quantity_hint))
+            except ValueError:
+                pass
+            else:
+                self.inp_unit.setCurrentText(draft.unit_hint)
+                filled.append("miktar")
 
         if filled:
             detail = f"{detail}\nOtomatik doldurulan alanlar: {', '.join(filled)}"
 
         self._last_detected_category = draft.category or "Genel Mutfak"
-        codes = extract_barcodes_from_text(draft.summary_text)
-        self._last_detected_barcode = codes[0] if codes else ""
+        self._last_detected_barcode = draft.barcode
         self._refresh_photo_list()
         QMessageBox.information(self, "Fotoğraf Analiz Özeti", detail)
 
@@ -941,13 +965,23 @@ class MainWindow(QMainWindow):
         if not product:
             QMessageBox.warning(self, "Eksik Bilgi", "Lütfen ürün adını girin.")
             return
+        if self._expiry_needs_check:
+            shown = self.inp_exp.date().toString("dd.MM.yyyy")
+            answer = QMessageBox.question(
+                self,
+                "SKT Okunamadı",
+                f"Fotoğraftan tarih okunamadı. {shown} tarihiyle kaydedilsin mi?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         qty = Decimal(str(self.inp_qty.value()))
         exp_iso = self.inp_exp.date().toString("yyyy-MM-dd")
         effective_lot = lot
         if not effective_lot:
             barcode_tail = self._last_detected_barcode[-6:] if self._last_detected_barcode else ""
             stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-            effective_lot = f"LOT-{barcode_tail}" if barcode_tail else f"AUTO-{stamp}"
+            exp_tail = self.inp_exp.date().toString("yyMMdd")
+            effective_lot = f"LOT-{barcode_tail}-{exp_tail}" if barcode_tail else f"AUTO-{stamp}"
         try:
             ledger_id = add_stock_entry(
                 product_name=product,
@@ -973,7 +1007,7 @@ class MainWindow(QMainWindow):
                     unit_hint=self.inp_unit.currentText(),
                 )
             )
-            self._last_detected_barcode = ""
+        self._clear_photos()
         self.inp_unit.setCurrentIndex(0)
         self.reload_data()
         QMessageBox.information(
