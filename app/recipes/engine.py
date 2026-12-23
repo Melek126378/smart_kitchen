@@ -1,4 +1,4 @@
-﻿from dataclasses import dataclass
+﻿from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -35,6 +35,9 @@ class RankedRecipe:
     total_score: float
     planner_source: PlannerSource
     reasons: list[str]
+    available: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    prep_minutes: int = 0
 
 
 def compute_diversity_score(
@@ -45,7 +48,7 @@ def compute_diversity_score(
     available_equipment: list[str] | None = None,
 ) -> tuple[float, list[str]]:
     reasons: list[str] = []
-    score = 1.0
+    score = 0.70
 
     cuisines_norm = {c.strip().lower() for c in recent_cuisines if c.strip()}
     proteins_norm = {p.strip().lower() for p in recent_proteins if p.strip()}
@@ -136,6 +139,7 @@ def select_diverse_safe_recipes(
     recent_proteins: list[str] | None = None,
     limit: int = 5,
     use_ollama: bool = True,
+    expiring_tokens: set[str] | None = None,
 ) -> list[RankedRecipe]:
     recent_c = recent_cuisines or []
     recent_p = recent_proteins or []
@@ -152,13 +156,17 @@ def select_diverse_safe_recipes(
             cand,
             recent_c,
             recent_p,
-            available_equipment=household.equipment,
+            available_equipment=household.equipment or None,  # boş liste: girilmemiş
         )
         warn_penalty = 0.20 if safety.status == "warn" else 0.0
-        total = round((0.50 * coverage) + (0.50 * div_score) - warn_penalty, 4)
+        rescued = sorted((expiring_tokens or set()).intersection(cand.ingredients))
+        rescue_bonus = 0.10 if rescued else 0.0
+        total = round((0.70 * coverage) + (0.20 * div_score) + rescue_bonus - warn_penalty, 4)
 
         reasons = list(div_reasons)
         reasons.append(f"Stok kapsamı: {int(coverage * 100)}%")
+        if rescued:
+            reasons.append("SKT'si yaklaşan ürünü değerlendirir")
         if safety.status == "warn":
             reasons.append("Güvenlik uyarısı (warn) ile sıralandı")
 
@@ -172,6 +180,9 @@ def select_diverse_safe_recipes(
             total_score=total,
             planner_source="rule_fallback",
             reasons=reasons,
+            available=tuple(i for i in cand.ingredients if i in stock_tokens),
+            missing=tuple(i for i in cand.ingredients if i not in stock_tokens),
+            prep_minutes=cand.prep_minutes,
         )
         scored.append((ranked, cand))
 
@@ -189,17 +200,4 @@ def select_diverse_safe_recipes(
             order_map = {cid: idx for idx, cid in enumerate(reranked_ids)}
             top_scored.sort(key=lambda item: order_map.get(item[0].recipe_id, 999))
 
-    return [
-        RankedRecipe(
-            recipe_id=r.recipe_id,
-            title=r.title,
-            cuisine=r.cuisine,
-            safety_status=r.safety_status,
-            stock_coverage=r.stock_coverage,
-            diversity_score=r.diversity_score,
-            total_score=r.total_score,
-            planner_source=source,
-            reasons=r.reasons,
-        )
-        for r, _ in top_scored
-    ]
+    return [replace(r, planner_source=source) for r, _ in top_scored]

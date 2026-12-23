@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from app.core.ingredients import fold_tr as _fold
 from app.ingest.barcode_adapter import lookup_barcode
 from app.ingest.ocr_adapter import extract_receipt_text_optional
 
@@ -30,9 +31,7 @@ class PhotoAnalysisDraft:
     summary_text: str
 
 
-# Etiket metni eşleştirmeden önce sadeleştirilir; uzunluk değişmediği için konumlar korunur.
-_FOLD_TABLE = str.maketrans("İIıŞşĞğÜüÖöÇç", "iiissgguuoocc")
-
+# Desenler fold_tr çıktısına uygulanır; uzunluk değişmediği için konumlar korunur.
 _DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 _DATE_DOT_RE = re.compile(
     r"(?<!\d)(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{4}|\d{2})(?!\d)"
@@ -50,10 +49,6 @@ _LOT_RE = re.compile(
     r"([a-z0-9][a-z0-9-]{1,19})\b(?![./]\d)"
 )
 _NOISE_LINE_RE = re.compile(r"^[\W_]+$|^(was|rtrd|us|net miktar|ikolatal)\b", re.IGNORECASE)
-
-
-def _fold(text: str) -> str:
-    return text.translate(_FOLD_TABLE).lower()
 
 
 def _find_dates(folded: str) -> list[tuple[int, int, date]]:

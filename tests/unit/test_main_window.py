@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import Base
-from app.ui import dashboard_service, main_window, stock_entry_service
+from app.ui import dashboard_service, household_service, main_window, stock_entry_service
 
 
 class _FakeMessageBox:
@@ -39,6 +39,7 @@ def window(
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, class_=Session)
     monkeypatch.setattr(dashboard_service, "SessionLocal", factory)
     monkeypatch.setattr(stock_entry_service, "SessionLocal", factory)
+    monkeypatch.setattr(household_service, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -69,3 +70,18 @@ def test_barcode_is_forgotten_when_photos_are_cleared(window: main_window.MainWi
     window._last_detected_barcode = "8682214709058"
     window._clear_photos()
     assert window._last_detected_barcode == ""
+
+
+def test_recipes_follow_stock_and_allergen_settings(window: main_window.MainWindow) -> None:
+    def titles() -> list[str]:
+        items = [window.tbl_recipes.item(r, 0) for r in range(window.tbl_recipes.rowCount())]
+        return [item.text() for item in items if item is not None]
+
+    assert titles() == []
+    window.inp_product.setText("Yayla Osmancık Pirinç")
+    window._handle_add_stock()
+    assert "Tereyağlı Pirinç Pilavı" in titles()
+
+    window._allergen_boxes["milk"].setChecked(True)
+    window._save_settings()
+    assert titles() == ["Tofu Wok"]

@@ -6,6 +6,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.ingredients import INGREDIENTS
 from app.db.models.household import Household
 from app.db.models.safety import AllergenCatalog, DrugFoodRule
 
@@ -86,7 +87,12 @@ def evaluate_recipe_safety(
     for allergen_code in household.allergens:
         code = allergen_code.strip().lower()
         expanded = _collect_allergen_descendants(session, code)
-        matched = sorted(normalized_tokens.intersection(expanded))
+        matched = sorted(
+            token
+            for token in normalized_tokens
+            if token in expanded
+            or (token in INGREDIENTS and code in INGREDIENTS[token].allergens)
+        )
         if matched:
             findings.append(
                 SafetyFinding(
@@ -94,6 +100,19 @@ def evaluate_recipe_safety(
                     status="block",
                     reason=f"Alerjen çakışması ({code}): {', '.join(matched)}",
                     source="EU_1169_2011_ANNEX_II",
+                )
+            )
+
+    # Alerjisi olan hanede içeriği bilinmeyen malzeme güvenli sayılmaz.
+    if household.allergens:
+        catalog_codes = set(session.scalars(select(AllergenCatalog.code)))
+        unknown = sorted(normalized_tokens - set(INGREDIENTS) - catalog_codes)
+        if unknown:
+            findings.append(
+                SafetyFinding(
+                    code="UNKNOWN_INGREDIENT",
+                    status="uncertain",
+                    reason=f"Alerjen bilgisi olmayan malzeme: {', '.join(unknown)}",
                 )
             )
 

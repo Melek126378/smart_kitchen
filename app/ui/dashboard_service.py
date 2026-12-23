@@ -1,16 +1,20 @@
 ﻿from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.ingredients import tokens_for_product
 from app.db.models import CurrentStockProjection, Household, Product, QuarantineQueue
 from app.db.session import SessionLocal
 from app.ingest.guardrail import review_quarantine_item
-from app.recipes.engine import RankedRecipe, RecipeCandidate, select_diverse_safe_recipes
+from app.recipes.catalog import BUILTIN_RECIPES
+from app.recipes.engine import RankedRecipe, select_diverse_safe_recipes
 from app.simulation.engine import OutageSimulationResult, simulate_power_outage
+
+_EXPIRING_DAYS = 5
 
 
 @dataclass(frozen=True)
@@ -40,38 +44,6 @@ class DashboardSnapshot:
     quarantine_rows: list[QuarantineSummary]
     outage: OutageSimulationResult
     recipes: list[RankedRecipe]
-
-
-def _default_candidates() -> list[RecipeCandidate]:
-    return [
-        RecipeCandidate(
-            recipe_id="R-LENTIL",
-            title="Mercimek Çorbası",
-            cuisine="Turkish",
-            main_protein="lentil",
-            ingredients=["lentil", "onion"],
-            required_equipment=["stove"],
-            prep_minutes=25,
-        ),
-        RecipeCandidate(
-            recipe_id="R-TOFU",
-            title="Tofu Wok",
-            cuisine="Asian",
-            main_protein="tofu",
-            ingredients=["tofu", "rice"],
-            required_equipment=["stove"],
-            prep_minutes=15,
-        ),
-        RecipeCandidate(
-            recipe_id="R-PASTA",
-            title="Domatesli Makarna",
-            cuisine="Italian",
-            main_protein="wheat",
-            ingredients=["gluten", "tomato"],
-            required_equipment=["stove"],
-            prep_minutes=18,
-        ),
-    ]
 
 
 def load_dashboard_snapshot(
@@ -111,6 +83,8 @@ def load_dashboard_snapshot(
         ).all()
         stock_rows: list[StockRow] = []
         stock_map: dict[str, Decimal] = {}
+        expiring: set[str] = set()
+        today = date.today()
         for p, product_name in projections:
             stock_rows.append(
                 StockRow(
@@ -122,7 +96,13 @@ def load_dashboard_snapshot(
                     expires_on=p.nearest_expiry.date() if p.nearest_expiry else None,
                 )
             )
-            stock_map[f"product_{p.product_id}"] = Decimal(str(p.quantity))
+            expires_on = stock_rows[-1].expires_on
+            if expires_on is not None and expires_on < today:
+                continue  # tarihi geçen ürün tarife önerilmez
+            for token in tokens_for_product(product_name):
+                stock_map[token] = Decimal(str(p.quantity))
+                if expires_on is not None and expires_on <= today + timedelta(days=_EXPIRING_DAYS):
+                    expiring.add(token)
 
         q_items = list(
             db.scalars(select(QuarantineQueue).order_by(QuarantineQueue.id.desc()).limit(30))
@@ -150,11 +130,13 @@ def load_dashboard_snapshot(
         recipes = select_diverse_safe_recipes(
             db,
             household,
-            _default_candidates(),
+            list(BUILTIN_RECIPES),
             stock_map,
             as_of=now,
             use_ollama=use_ollama,
+            expiring_tokens=expiring,
         )
+        recipes = [recipe for recipe in recipes if recipe.available]
 
         return DashboardSnapshot(
             household_name=household.name,

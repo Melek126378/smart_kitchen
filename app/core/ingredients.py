@@ -1,0 +1,116 @@
+"""Malzeme sözlüğü: ürün adını malzemeye, malzemeyi alerjenlere bağlar."""
+
+import re
+from dataclasses import dataclass
+
+_FOLD_TABLE = str.maketrans("İIıŞşĞğÜüÖöÇç", "iiissgguuoocc")
+
+# AB 1169/2011 Ek II'deki 14 alerjen
+ALLERGENS_TR: dict[str, str] = {
+    "gluten": "Gluten (buğday, arpa, çavdar)",
+    "milk": "Süt ve süt ürünleri",
+    "eggs": "Yumurta",
+    "peanuts": "Yer fıstığı",
+    "nuts": "Sert kabuklu yemişler",
+    "soy": "Soya",
+    "fish": "Balık",
+    "crustaceans": "Kabuklu deniz ürünleri",
+    "molluscs": "Yumuşakçalar",
+    "sesame": "Susam",
+    "mustard": "Hardal",
+    "celery": "Kereviz",
+    "lupin": "Acı bakla",
+    "sulphites": "Sülfit",
+}
+
+
+@dataclass(frozen=True)
+class Ingredient:
+    name_tr: str
+    aliases: tuple[str, ...]
+    allergens: frozenset[str] = frozenset()
+
+
+def _ing(name_tr: str, *aliases: str, allergens: tuple[str, ...] = ()) -> Ingredient:
+    return Ingredient(name_tr, aliases, frozenset(allergens))
+
+
+INGREDIENTS: dict[str, Ingredient] = {
+    "lentil": _ing("mercimek", "mercimek"),
+    "chickpea": _ing("nohut", "nohut"),
+    "beans": _ing("kuru fasulye", "kuru fasulye", "fasulye"),
+    "rice": _ing("pirinç", "pirinc"),
+    "bulgur": _ing("bulgur", "bulgur", allergens=("gluten",)),
+    "pasta": _ing(
+        "makarna", "makarna", "spagetti", "eriste", allergens=("gluten", "eggs")
+    ),
+    "flour": _ing("un", "un", "bugday unu", allergens=("gluten",)),
+    "bread": _ing("ekmek", "ekmek", "ekmegi", allergens=("gluten",)),
+    "milk": _ing("süt", "sut", "inek sutu", "keci sutu", allergens=("milk",)),
+    "yogurt": _ing("yoğurt", "yogurt", "yogurdu", allergens=("milk",)),
+    "cheese": _ing("peynir", "peynir", "peyniri", "kasar", "lor", allergens=("milk",)),
+    "butter": _ing("tereyağı", "tereyagi", "tereyag", allergens=("milk",)),
+    "cream": _ing("krema", "krema", "kremasi", allergens=("milk",)),
+    "eggs": _ing("yumurta", "yumurta", "yumurtasi", allergens=("eggs",)),
+    "chicken": _ing("tavuk", "tavuk", "pilic"),
+    "minced_meat": _ing("kıyma", "kiyma", "kiymasi"),
+    "fish": _ing(
+        "balık", "balik", "baligi", "somon", "levrek", "cipura", "hamsi", allergens=("fish",)
+    ),
+    "tofu": _ing("tofu", "tofu", allergens=("soy",)),
+    "tomato": _ing("domates", "domates", "domatesi"),
+    "tomato_paste": _ing("salça", "salca", "domates salcasi", "biber salcasi"),
+    "onion": _ing("soğan", "sogan", "sogani"),
+    "garlic": _ing("sarımsak", "sarimsak"),
+    "pepper": _ing("biber", "biber", "biberi"),
+    "potato": _ing("patates", "patates", "patatesi"),
+    "cucumber": _ing("salatalık", "salatalik", "hiyar"),
+    "lemon": _ing("limon", "limon"),
+    "parsley": _ing("maydanoz", "maydanoz"),
+    "ketchup": _ing("ketçap", "ketcap"),
+    # Yalnızca "süt mısır", "pirinç unu" gibi adların yanlış eşleşmesini önler
+    "corn": _ing("mısır", "misir", "sut misir"),
+    "special_flour": _ing("özel un", "pirinc unu", "misir unu", "nohut unu"),
+}
+
+# Hazır ürünler malzeme sayılmaz: "Domates Çorbası" domates değildir.
+_READY_MADE = frozenset(
+    "corba corbasi cips cipsi kraker puding pudingi biskuvi biskuvisi kurabiye kurabiyesi "
+    "gofret cikolata cikolatasi dondurma mama mamasi patlagi pizza kek".split()
+)
+
+_ALIASES: list[tuple[tuple[str, ...], str]] = sorted(
+    (
+        (tuple(alias.split()), token)
+        for token, item in INGREDIENTS.items()
+        for alias in item.aliases
+    ),
+    key=lambda pair: -len(pair[0]),
+)
+
+
+def fold_tr(text: str) -> str:
+    return text.translate(_FOLD_TABLE).lower()
+
+
+def tokens_for_product(product_name: str) -> set[str]:
+    """ "Yayla Osmancık Pirinç" -> {"rice"}; tanınmayan veya hazır ürünlerde boş küme."""
+    words = re.findall(r"[a-z0-9]+", fold_tr(product_name))
+    if _READY_MADE.intersection(words):
+        return set()
+    found: set[str] = set()
+    index = 0
+    while index < len(words):
+        for alias, token in _ALIASES:
+            if tuple(words[index : index + len(alias)]) == alias:
+                found.add(token)
+                index += len(alias)
+                break
+        else:
+            index += 1
+    return found
+
+
+def ingredient_name(token: str) -> str:
+    item = INGREDIENTS.get(token)
+    return item.name_tr if item is not None else token

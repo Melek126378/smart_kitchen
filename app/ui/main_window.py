@@ -10,11 +10,13 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.ingredients import ALLERGENS_TR, ingredient_name
 from app.ingest.barcode_adapter import (
     BarcodeCatalogEntry,
     save_catalog_entry,
@@ -49,6 +52,7 @@ from app.ui.dashboard_service import (
     decide_quarantine,
     load_dashboard_snapshot,
 )
+from app.ui.household_service import load_household_allergens, save_household_allergens
 from app.ui.photo_ingest_service import (
     ProductPhotoBundle,
     analyze_product_photos,
@@ -192,6 +196,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._build_stock_page())
         self.stack.addWidget(self._build_security_page())
         self.stack.addWidget(self._build_crisis_page())
+        self.stack.addWidget(self._build_settings_page())
         shell.addWidget(self.stack, stretch=1)
 
         self._set_active_tab(0)
@@ -243,7 +248,7 @@ class MainWindow(QMainWindow):
             "Kesinti Riski (6s)", "0", "Dikkat gereken ürün"
         )
         self.kpi_recipes, self.kpi_recipes_sub = self._make_kpi_card(
-            "Bugünkü Öneriler", "0", "Güvenli tarif"
+            "Bugünkü Öneriler", "0", "Dolaba uygun tarif"
         )
 
         for card in (self.kpi_stock, self.kpi_quarantine, self.kpi_risk, self.kpi_recipes):
@@ -289,6 +294,7 @@ class MainWindow(QMainWindow):
             "Dolap & Tarifler",
             "Şüpheli Girdiler",
             "Kriz Simülatörü",
+            "Ayarlar",
         ]
         for idx, text in enumerate(labels):
             btn = QPushButton(text)
@@ -344,9 +350,9 @@ class MainWindow(QMainWindow):
         div_card.setObjectName("Card")
         d_lay = QVBoxLayout(div_card)
         d_lay.addWidget(self._section_label(
-            "Tarif Çeşitliliği", "Son günlerdeki tekrar dengesi (0-100)"
+            "Tariflerin Dolaba Uyumu", "Malzemelerin yüzde kaçı dolapta?"
         ))
-        self.diversity_chart_view = QChartView(self._build_chart("Çeşitlilik", "Skor (%)"))
+        self.diversity_chart_view = QChartView(self._build_chart("Dolaba Uyum", "Uyum (%)"))
         self.diversity_chart_view.setMinimumHeight(290)
         self.diversity_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
         d_lay.addWidget(self.diversity_chart_view)
@@ -515,9 +521,75 @@ class MainWindow(QMainWindow):
 
         # Dolap listesi üstte, ekleme formu altta
         layout.insertWidget(0, card)
+        layout.insertWidget(1, self._build_recipe_card())
         layout.addStretch()
         scroll.setWidget(page)
         return scroll
+
+    def _build_recipe_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.addWidget(
+            self._section_label(
+                "Dolaptakilerle Ne Pişer?",
+                "Miktar hesaplanmaz. Tuz, su, sıvı yağ ve baharat evde var sayılır.",
+            )
+        )
+        self.tbl_recipes = self._make_table(["Tarif", "Süre", "Dolapta Var", "Eksik"])
+        self.tbl_recipes.setMinimumHeight(220)
+        self.tbl_recipes.verticalHeader().setDefaultSectionSize(34)
+        lay.addWidget(self.tbl_recipes)
+        self.lbl_allergen_note = QLabel()
+        self.lbl_allergen_note.setObjectName("MutedHint")
+        self.lbl_allergen_note.setWordWrap(True)
+        lay.addWidget(self.lbl_allergen_note)
+        return card
+
+    def _build_settings_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.addWidget(
+            self._section_label(
+                "Hanedeki Alerjenler", "Seçtiklerini içeren tarifler önerilmez."
+            )
+        )
+        grid = QGridLayout()
+        self._allergen_boxes: dict[str, QCheckBox] = {}
+        selected = set(load_household_allergens())
+        for idx, (code, name) in enumerate(ALLERGENS_TR.items()):
+            box = QCheckBox(name)
+            box.setChecked(code in selected)
+            self._allergen_boxes[code] = box
+            grid.addWidget(box, idx // 2, idx % 2)
+        lay.addLayout(grid)
+        warning = QLabel(
+            "Bu süzgeç yalnızca tarifteki temel malzemelere bakar. Paketli ürünlerdeki katkı ve "
+            "eser miktar bilgisini her zaman etiketten kontrol edin."
+        )
+        warning.setObjectName("MutedHint")
+        warning.setWordWrap(True)
+        lay.addWidget(warning)
+        self.btn_save_settings = QPushButton("Kaydet")
+        self.btn_save_settings.setProperty("tone", "primary")
+        self.btn_save_settings.clicked.connect(self._save_settings)
+        lay.addWidget(self.btn_save_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(card)
+        layout.addStretch()
+        return page
+
+    def _save_settings(self) -> None:
+        codes = [code for code, box in self._allergen_boxes.items() if box.isChecked()]
+        try:
+            save_household_allergens(codes)
+        except Exception as exc:
+            QMessageBox.warning(self, "Ayarlar Kaydedilemedi", str(exc))
+            return
+        self.reload_data()
+        QMessageBox.information(self, "Kaydedildi", "Alerjen ayarları güncellendi.")
 
     def _build_security_page(self) -> QWidget:
         page = QWidget()
@@ -699,7 +771,7 @@ class MainWindow(QMainWindow):
         self._set_kpi(
             self.kpi_recipes,
             str(len(snap.recipes)),
-            "Güvenli öneri",
+            "Dolaba uygun tarif",
             self.kpi_recipes_sub,
         )
 
@@ -716,6 +788,23 @@ class MainWindow(QMainWindow):
             exp = stock.expires_on.strftime("%d.%m.%Y") if stock.expires_on else "-"
             for c_idx, text in enumerate((stock.product_name, stock.lot_code or "-", qty, exp)):
                 self.tbl_stock.setItem(r_idx, c_idx, QTableWidgetItem(text))
+
+        self.tbl_recipes.setRowCount(len(snap.recipes))
+        for r_idx, rec in enumerate(snap.recipes):
+            cells = (
+                rec.title,
+                f"{rec.prep_minutes} dk",
+                ", ".join(ingredient_name(token) for token in rec.available),
+                ", ".join(ingredient_name(token) for token in rec.missing) or "Hepsi var",
+            )
+            for c_idx, text in enumerate(cells):
+                self.tbl_recipes.setItem(r_idx, c_idx, QTableWidgetItem(text))
+        allergen_names = [ALLERGENS_TR.get(code, code) for code in load_household_allergens()]
+        self.lbl_allergen_note.setText(
+            f"Elenen alerjenler: {', '.join(allergen_names)}. Paketli ürünün etiketine de bakın."
+            if allergen_names
+            else "Alerjen seçilmedi. Ayarlar sekmesinden ekleyebilirsiniz."
+        )
 
         self.tbl_quarantine.setRowCount(len(snap.quarantine_rows))
         for r_idx, q in enumerate(snap.quarantine_rows):
@@ -765,15 +854,15 @@ class MainWindow(QMainWindow):
 
     def _update_diversity_chart(self, snap: DashboardSnapshot) -> None:
         series = QBarSeries()
-        bar_set = QBarSet("Çeşitlilik")
+        bar_set = QBarSet("Uyum")
         bar_set.setColor(QColor("#3E634D"))
         categories: list[str] = []
         for rec in snap.recipes[:5]:
-            bar_set.append(rec.diversity_score * 100.0)
+            bar_set.append(rec.stock_coverage * 100.0)
             categories.append(rec.title[:14])
         series.append(bar_set)
 
-        chart = self._build_chart("Tarif Çeşitliliği", "Skor (%)")
+        chart = self._build_chart("Dolaba Uyum", "Uyum (%)")
         chart.addSeries(series)
         axis_x = QBarCategoryAxis()
         axis_x.append(categories or ["Öneri yok"])
