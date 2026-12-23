@@ -100,8 +100,9 @@ def trigger_spoiled_lot_crisis(
         return CrisisReport(
             scenario="spoiled_lot",
             summary=(
-                f"{root_lot_code} bozuldu; etkilenen alt parti sayısı: {len(impacted)} "
-                "(simülasyon, stok değişmedi)"
+                f"Deneme: {root_lot_code} partisi bozulmuş sayıldı. Ondan yapılan "
+                f"{len(impacted)} parti daha etkileniyor: "
+                f"{', '.join(lot.lot_code for lot in impacted)}. Stoğunuz değişmedi."
             ),
             impacted_lots=impacted,
             quarantine_id=None,
@@ -137,7 +138,12 @@ def trigger_malicious_receipt_crisis(
         db.commit()
         return CrisisReport(
             scenario="malicious_receipt",
-            summary=f"Fiş guardrail aksiyonu: {result.action} (risk={result.risk_score})",
+            summary=(
+                "Deneme: Örnek fişin içinde IBAN ve uygulamayı kandırmaya çalışan bir komut "
+                "vardı. Uygulama fişi işlemedi, IBAN'ı gizledi ve kaydı Şüpheli Girdiler'e aldı."
+                if result.action != "allow"
+                else "Deneme: Fişte şüpheli bir şey bulunmadı."
+            ),
             impacted_lots=[],
             quarantine_id=q_id,
             outage=None,

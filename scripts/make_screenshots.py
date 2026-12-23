@@ -11,28 +11,51 @@ from pathlib import Path
 
 OUTPUT = Path("docs/images")
 PRODUCTS = (
-    ("Günlük Süt", "1", "l", 2),
-    ("Kaşar Peyniri", "350", "g", 12),
-    ("Yumurta", "10", "adet", 16),
-    ("Domates", "6", "adet", 5),
-    ("Osmancık Pirinç", "1200", "g", 400),
-    ("Tereyağı", "250", "g", 45),
-    ("Kırmızı Mercimek", "800", "g", 320),
-    ("Tatlı Ketçap", "600", "g", 290),
+    ("Günlük Süt", "1", "l", 2, "42.50"),
+    ("Kaşar Peyniri", "350", "g", 12, "189.90"),
+    ("Yumurta", "10", "adet", 16, "74.00"),
+    ("Domates", "6", "adet", 5, "38.00"),
+    ("Osmancık Pirinç", "1200", "g", 400, "96.00"),
+    ("Tereyağı", "250", "g", 45, "165.00"),
+    ("Kırmızı Mercimek", "800", "g", 320, "58.50"),
+    ("Tatlı Ketçap", "600", "g", 290, "49.90"),
 )
 
 
 def _fill_demo_data() -> None:
     from app.ui.shopping_service import add_shopping_items
-    from app.ui.stock_entry_service import add_stock_entry, remove_stock_entry
+    from app.ui.spending_service import add_purchase, set_purchase_price
+    from app.ui.stock_entry_service import remove_stock_entry
 
-    for name, quantity, unit, days in PRODUCTS:
-        add_stock_entry(
+    today = date.today()
+    for name, quantity, unit, days, price in PRODUCTS:
+        add_purchase(
             product_name=name,
             lot_code="ORNEK-1",
             quantity=Decimal(quantity),
             unit=unit,
-            expires_on_iso=(date.today() + timedelta(days=days)).isoformat(),
+            expires_on_iso=(today + timedelta(days=days)).isoformat(),
+            price=Decimal(price),
+            purchased_on=today,
+        )
+    # Grafikte karşılaştırma görünsün diye önceki aylara tüketilmiş alışlar
+    for months_ago, price in enumerate(("865.40", "1012.75", "790.20", "934.60"), start=1):
+        entry = add_purchase(
+            product_name="Kaşar Peyniri",
+            lot_code=f"ORNEK-AY-{months_ago}",
+            quantity=Decimal("1000"),
+            unit="g",
+            expires_on_iso=today.isoformat(),
+            price=None,
+            purchased_on=today,
+        )
+        set_purchase_price(
+            entry, Decimal(price), today.replace(day=1) - timedelta(days=30 * months_ago - 15)
+        )
+        remove_stock_entry(
+            product_name="Kaşar Peyniri",
+            lot_code=f"ORNEK-AY-{months_ago}",
+            quantity=Decimal("1000"),
         )
     for name, quantity in (
         ("Yumurta", "2"),
@@ -83,6 +106,7 @@ def main() -> None:
         window._create_menu(True)
         for page, name in (
             (ui._PAGE_MENU, "menu"),
+            (ui._PAGE_SPENDING, "harcama"),
             (ui._PAGE_FRIDGE, "dolabim"),
             (ui._PAGE_RECIPES, "tarifler"),
             (ui._PAGE_SHOPPING, "alisveris"),

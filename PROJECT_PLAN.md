@@ -8,6 +8,7 @@
 - **Hiçbir şey almadan:** Miktarı yeten tarifler ve dolaptaki malzemeye göre biçim alan 9 kalıptan fikirler.
 - **Günlük menü:** Üç öğün, malzemeyi öğünler arasında paylaştırır; pişirilen öğün işaretlenir.
 - **Alışveriş listesi:** Tarifteki eksikler, biten ürünler ve listeden dolaba aktarma.
+- **Harcama:** Alışlara isteğe bağlı fiyat, aylık toplam, son altı ayın karşılaştırması ve sonradan fiyat girme.
 - **Alerjenler:** 14 hazır alerjen, kullanıcının eklediği alerjenler ve ürün kartı uyarıları.
 - **Özet:** Son 30 günde kullanılan ve bozulanlar, önce tüketilecekler, kesintide soğuk kalması gerekenler.
 

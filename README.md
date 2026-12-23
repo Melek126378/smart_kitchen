@@ -9,13 +9,20 @@ Dolabınızda ne olduğunu, neyin tarihinin yaklaştığını ve bugün ne pişi
 - **Dolabım:** Ürünleri son tüketim tarihine göre sıralar, yaklaşanları renkle uyarır. Buzdolabı çiziminin rafları gerçek ürünlerinize göre dolar.
 - **Etiket okuma:** Fotoğraftan barkodu, son tüketim tarihini ve net miktarı okur. Noktalı baskıda emin olamazsa tahmin etmez, size sorar.
 - **Tarifler:** Dolaba uyan tarifleri önerir, miktarı kişi sayısına göre hesaplar. "Pişirdim" deyince onayınızla stoktan düşer.
+- **Hiçbir şey almadan:** Yalnızca dolaptakilerle, miktarı da yeten yemekler; hazır tarif yoksa dolaba göre fikir üretir.
+- **Günlük menü:** Kahvaltı, öğle ve akşamı planlar, aynı malzemeyi iki öğüne birden yazmaz.
 - **Alışveriş listesi:** Tarifteki eksikleri ve biten ürünleri toplar, aldıklarınızı dolaba aktarır.
+- **Harcama:** Ürün eklerken yazdığınız fiyatlardan aylık toplamı ve son altı ayın karşılaştırmasını çıkarır.
 - **Özet:** Neyi kullandığınızı, neyin bozulduğunu ve önce ne tüketmeniz gerektiğini gösterir.
 - **Alerjenler:** 14 hazır alerjenden seçin veya kendinizinkini ekleyin; tarifler elenir, ürünlerde uyarı çıkar.
 
 | Tarif | Alışveriş |
 |---|---|
 | ![Tarif ekranı](docs/images/tarif.png) | ![Alışveriş listesi](docs/images/alisveris.png) |
+
+| Günlük menü | Harcama |
+|---|---|
+| ![Günlük menü](docs/images/menu.png) | ![Aylık harcama](docs/images/harcama.png) |
 
 | Tarifler | Özet |
 |---|---|

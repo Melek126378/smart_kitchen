@@ -21,12 +21,14 @@ from app.db.base import Base
 from app.ui import (
     art,
     cooking_service,
+    crisis_actions,
     dashboard_service,
     household_service,
     label_reader,
     main_window,
     menu_service,
     shopping_service,
+    spending_service,
     stock_entry_service,
     summary_service,
 )
@@ -71,6 +73,8 @@ def window(
     monkeypatch.setattr(cooking_service, "SessionLocal", factory)
     monkeypatch.setattr(shopping_service, "SessionLocal", factory)
     monkeypatch.setattr(menu_service, "SessionLocal", factory)
+    monkeypatch.setattr(spending_service, "SessionLocal", factory)
+    monkeypatch.setattr(crisis_actions, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -345,3 +349,21 @@ def test_daily_menu_is_created_cooked_and_undone(window: main_window.MainWindow)
     window._undo_last_removal()
     meal = window._menu_views[0].meal
     assert meal is not None and not meal.cooked
+
+
+def test_price_is_saved_and_demo_explains_itself(window: main_window.MainWindow) -> None:
+    window.inp_product.setText("Günlük Süt")
+    window.inp_price.setValue(42.5)
+    window._handle_add_stock()
+    assert window.inp_price.value() == 0
+    [item] = spending_service.load_spending().this_month
+    assert item.price == Decimal("42.5")
+    window._edit_price(item)
+    assert spending_service.load_spending().months[-1].total == Decimal("200")
+
+    window._run_outage_sim()
+    assert "Günlük Süt" in window.lbl_crisis_log.text()
+    window._run_spoiled_lot_crisis()
+    assert "L-SAUCE-02" in window.lbl_crisis_log.text()
+    window._run_malicious_receipt_crisis()
+    assert "Şüpheli Girdiler" in window.lbl_crisis_log.text()

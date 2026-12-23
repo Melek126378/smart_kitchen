@@ -40,6 +40,7 @@ from app.core.ingredients import (
     allergen_label,
     fold_tr,
     ingredient_name,
+    needs_cold,
     product_allergens,
     standard_allergen_for,
     tokens_with_allergen,
@@ -54,7 +55,6 @@ from app.ui.camera_dialog import CameraCaptureDialog
 from app.ui.cooking_service import cook_with, undo_removals
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
-    trigger_outage_crisis,
     trigger_spoiled_lot_crisis,
 )
 from app.ui.dashboard_service import (
@@ -87,8 +87,14 @@ from app.ui.shopping_service import (
     suggest_finished_products,
 )
 from app.ui.shopping_view import ShoppingView
+from app.ui.spending_service import (
+    PurchaseRow,
+    add_purchase,
+    load_spending,
+    set_purchase_price,
+)
+from app.ui.spending_view import SpendingView
 from app.ui.stock_entry_service import (
-    add_stock_entry,
     correct_stock_entry,
     format_quantity,
     remove_stock_entry,
@@ -477,11 +483,12 @@ QProgressBar[level="expired"]::chunk {
     _PAGE_RECIPES,
     _PAGE_MENU,
     _PAGE_SHOPPING,
+    _PAGE_SPENDING,
     _PAGE_SUMMARY,
     _PAGE_SETTINGS,
     _PAGE_SECURITY,
     _PAGE_DEMO,
-) = range(9)
+) = range(10)
 
 _STOCK_ROW_HEIGHT = 36
 _STATUS_COLORS = {"expired": ("#F6D9D5", "#7A2A23"), "soon": ("#FBE8C8", "#7A4A12")}
@@ -527,6 +534,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._build_recipes_page())
         self.stack.addWidget(self._build_menu_page())
         self.stack.addWidget(self._build_shopping_page())
+        self.stack.addWidget(self._build_spending_page())
         self.stack.addWidget(self._build_overview_page())
         self.stack.addWidget(self._build_settings_page())
         self.stack.addWidget(self._build_security_page())
@@ -562,6 +570,7 @@ class MainWindow(QMainWindow):
             ("Tarifler", "nav_recipes", _PAGE_RECIPES),
             ("Günlük Menü", "nav_menu", _PAGE_MENU),
             ("Alışveriş", "nav_shopping", _PAGE_SHOPPING),
+            ("Harcama", "nav_spending", _PAGE_SPENDING),
             ("Özet", "nav_summary", _PAGE_SUMMARY),
             ("Ayarlar", "nav_settings", _PAGE_SETTINGS),
         )
@@ -614,6 +623,40 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.shopping_view)
         layout.addStretch()
         return scroll
+
+    def _build_spending_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Mutfak harcaması",
+                "Ürün eklerken yazdığınız fiyatlardan aylık toplamınız çıkar.",
+                ("receipt", "milk", "meat", "bread"),
+            )
+        )
+        self.spending_view = SpendingView(self._edit_price)
+        layout.addWidget(self.spending_view)
+        layout.addStretch()
+        return scroll
+
+    def _edit_price(self, item: PurchaseRow) -> None:
+        value, accepted = QInputDialog.getDouble(
+            self,
+            "Fiyat",
+            f"{item.name} ({item.amount_text}) için ödediğiniz toplam tutar, TL.\n"
+            "Fiyatı silmek için 0 yazın.",
+            float(item.price or 0),
+            0.0,
+            9_999_999.0,
+            2,
+        )
+        if not accepted:
+            return
+        try:
+            set_purchase_price(item.ledger_id, Decimal(str(round(value, 2))), item.day)
+        except Exception as exc:
+            QMessageBox.warning(self, "Fiyat Kaydedilemedi", str(exc))
+            return
+        self.spending_view.show_spending(load_spending())
 
     def _refresh_shopping(self) -> None:
         rows = load_shopping_list()
@@ -1266,6 +1309,17 @@ class MainWindow(QMainWindow):
         self.inp_exp.setCalendarPopup(True)
         self.inp_exp.setDate(QDate.currentDate().addDays(7))
         self.inp_exp.dateChanged.connect(self._mark_expiry_checked)
+        self.inp_price = QDoubleSpinBox()
+        self.inp_price.setRange(0.0, 9_999_999.0)
+        self.inp_price.setDecimals(2)
+        self.inp_price.setSuffix(" TL")
+        self.inp_price.setSpecialValueText("Girilmedi")
+        self.inp_price.setToolTip("Bu alış için ödediğiniz toplam tutar")
+        self.inp_bought = QDateEdit()
+        self.inp_bought.setDisplayFormat("dd.MM.yyyy")
+        self.inp_bought.setCalendarPopup(True)
+        self.inp_bought.setMaximumDate(QDate.currentDate())
+        self.inp_bought.setDate(QDate.currentDate())
         self.btn_add_stock = QPushButton("Dolaba Ekle")
         self.btn_add_stock.setProperty("tone", "primary")
         self.btn_add_stock.clicked.connect(self._handle_add_stock)
@@ -1287,8 +1341,24 @@ class MainWindow(QMainWindow):
             grid.addWidget(widget, 1, column)
             grid.setColumnStretch(column, stretch)
         lay.addLayout(grid)
-        lay.addSpacing(6)
-        lay.addWidget(self.btn_add_stock, alignment=Qt.AlignmentFlag.AlignRight)
+        lay.addSpacing(4)
+
+        bottom = QGridLayout()
+        bottom.setHorizontalSpacing(12)
+        bottom.setVerticalSpacing(4)
+        extras: tuple[tuple[str, QWidget], ...] = (
+            ("Toplam fiyat (isteğe bağlı)", self.inp_price),
+            ("Alış tarihi", self.inp_bought),
+        )
+        for column, (text, widget) in enumerate(extras):
+            label = QLabel(text)
+            label.setObjectName("FieldLabel")
+            widget.setMinimumWidth(170)
+            bottom.addWidget(label, 0, column)
+            bottom.addWidget(widget, 1, column)
+        bottom.setColumnStretch(2, 1)
+        bottom.addWidget(self.btn_add_stock, 1, 3)
+        lay.addLayout(bottom)
         return card
 
     def _build_settings_page(self) -> QWidget:
@@ -1475,32 +1545,45 @@ class MainWindow(QMainWindow):
         back.clicked.connect(lambda: self._set_active_tab(_PAGE_SETTINGS))
         layout.addWidget(back, alignment=Qt.AlignmentFlag.AlignLeft)
 
+        intro = QFrame()
+        intro.setObjectName("Card")
+        intro_lay = QVBoxLayout(intro)
+        intro_lay.setContentsMargins(18, 16, 18, 16)
+        intro_lay.addWidget(
+            self._section_label(
+                "Bu sayfa ne işe yarar?",
+                "Günlük kullanım için değildir. Uygulamanın üç özelliğini örnek durumlarla "
+                "gösterir; dolabınızdaki ürünler ve harcamalarınız değişmez.",
+            )
+        )
+        layout.addWidget(intro)
+
         cards = QHBoxLayout()
         cards.setSpacing(14)
 
         cards.addWidget(
             self._scenario_card(
-                "Bozuk Parti Yayılımı",
-                "Bir malzeme partisinin bozulduğunu varsayar ve etkilenen alt ürünleri listeler.",
-                "Bozuk Parti Enjekte Et",
+                "Bozuk ürün nereye karıştı?",
+                "Örnek: Süt partisi bozuk çıkarsa ondan yapılan sosun da bulunmasını gösterir.",
+                "Örneği Çalıştır",
                 "danger",
                 self._run_spoiled_lot_crisis,
             )
         )
         cards.addWidget(
             self._scenario_card(
-                "Hileli / Şüpheli Fiş",
-                "IBAN veya sistem talimatı gizleyen fiş metnini karantinaya alır.",
-                "Hileli Fiş Yükle",
+                "Zararlı fiş yakalanıyor mu?",
+                "Örnek: İçine gizli komut ve IBAN yazılmış bir fişin engellenmesini gösterir.",
+                "Örneği Çalıştır",
                 "warn",
                 self._run_malicious_receipt_crisis,
             )
         )
         cards.addWidget(
             self._scenario_card(
-                "6 Saat Elektrik Kesintisi",
-                "Sıcaklık yükseldiğinde hangi ürünlerin önce tüketilmesi gerektiğini hesaplar.",
-                "6 Saat Kesinti Simüle Et",
+                "Elektrik 6 saat kesilirse?",
+                "Dolabınızdaki hangi ürünlerin soğukta kalması gerektiğini listeler.",
+                "Listele",
                 "primary",
                 self._run_outage_sim,
             )
@@ -1510,8 +1593,8 @@ class MainWindow(QMainWindow):
         log_card = QFrame()
         log_card.setObjectName("Card")
         log_lay = QVBoxLayout(log_card)
-        log_lay.addWidget(self._section_label("Son Kriz Raporu", "Uygulanan senaryonun sade özeti"))
-        self.lbl_crisis_log = QLabel("Henüz bir kriz senaryosu çalıştırılmadı.")
+        log_lay.addWidget(self._section_label("Sonuç", "Çalıştırdığınız örneğin açıklaması"))
+        self.lbl_crisis_log = QLabel("Henüz bir örnek çalıştırmadınız.")
         self.lbl_crisis_log.setWordWrap(True)
         self.lbl_crisis_log.setStyleSheet(
             "background:#F5F0E6; border:1px solid #E0D7C5; border-radius:10px; padding:14px;"
@@ -1610,25 +1693,22 @@ class MainWindow(QMainWindow):
             self.tbl_quarantine.setItem(r_idx, 4, QTableWidgetItem(q.redacted_preview[:90]))
 
         self._refresh_shopping()
+        self.spending_view.show_spending(load_spending())
         self.summary_view.show_summary(snap.stock_rows, load_usage_summary(), date.today())
 
     def _run_spoiled_lot_crisis(self) -> None:
-        report = trigger_spoiled_lot_crisis()
-        self.reload_data()
-        self.lbl_crisis_log.setText(f"[Bozuk Parti] {report.summary}")
-        QMessageBox.information(self, "Bozuk Parti Raporu", report.summary)
+        self._show_demo_result(trigger_spoiled_lot_crisis().summary)
 
     def _run_malicious_receipt_crisis(self) -> None:
-        report = trigger_malicious_receipt_crisis()
-        self.reload_data()
-        self.lbl_crisis_log.setText(f"[Şüpheli Fiş] {report.summary}")
-        QMessageBox.warning(self, "Şüpheli Fiş Karantinada", report.summary)
+        self._show_demo_result(trigger_malicious_receipt_crisis().summary)
 
     def _run_outage_sim(self) -> None:
-        report = trigger_outage_crisis(outage_hours=6)
-        self.reload_data(outage_hours=6)
-        self.lbl_crisis_log.setText(f"[Elektrik Kesintisi] {report.summary}")
-        QMessageBox.information(self, "Kesinti Simülasyonu", report.summary)
+        rows = self._snapshot.stock_rows if self._snapshot is not None else []
+        self._show_demo_result(outage_advice([row.product_name for row in rows]))
+
+    def _show_demo_result(self, text: str) -> None:
+        self.reload_data()
+        self.lbl_crisis_log.setText(text)
 
     def _refresh_photo_list(self) -> None:
         has_photos = bool(self._product_photos)
@@ -1851,6 +1931,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         qty = Decimal(str(self.inp_qty.value()))
+        price = Decimal(str(round(self.inp_price.value(), 2)))
         exp_iso = self.inp_exp.date().toString("yyyy-MM-dd")
         effective_lot = lot
         if not effective_lot:
@@ -1859,12 +1940,14 @@ class MainWindow(QMainWindow):
             exp_tail = self.inp_exp.date().toString("yyMMdd")
             effective_lot = f"LOT-{barcode_tail}-{exp_tail}" if barcode_tail else f"AUTO-{stamp}"
         try:
-            ledger_id = add_stock_entry(
+            ledger_id = add_purchase(
                 product_name=product,
                 lot_code=effective_lot,
                 quantity=qty,
                 expires_on_iso=exp_iso,
                 unit=self.inp_unit.currentText(),
+                price=price if price > 0 else None,
+                purchased_on=date.fromisoformat(self.inp_bought.date().toString("yyyy-MM-dd")),
             )
         except Exception as exc:
             QMessageBox.warning(self, "Kayıt Eklenemedi", str(exc))
@@ -1873,6 +1956,7 @@ class MainWindow(QMainWindow):
         self.inp_product.clear()
         self.inp_lot.clear()
         self.inp_qty.setValue(1.0)
+        self.inp_price.setValue(0.0)
         if self._last_detected_barcode:
             save_catalog_entry(
                 BarcodeCatalogEntry(
@@ -1999,6 +2083,20 @@ class MainWindow(QMainWindow):
         qid = int(id_item.text())
         decide_quarantine(qid, decision=decision, note="UI inceleme")
         self.reload_data()
+
+
+def outage_advice(product_names: list[str]) -> str:
+    cold = list(dict.fromkeys(name for name in product_names if needs_cold(name)))
+    if not cold:
+        return (
+            "Dolabınızda süt, et, yumurta gibi soğukta kalması gereken bir ürün görünmüyor. "
+            "Tanınmayan ürünlerin etiketine bakın."
+        )
+    return (
+        f"Soğukta kalması gereken {len(cold)} ürününüz var: {', '.join(cold)}. "
+        "Kesintide buzdolabının kapağını açmayın. Kapalı bir buzdolabı yaklaşık 4 saat soğuk "
+        "kalır; 6 saatlik kesintiden sonra bu ürünler bozulmuş olabilir, tadarak denemeyin."
+    )
 
 
 def apply_theme(app: QApplication) -> None:
