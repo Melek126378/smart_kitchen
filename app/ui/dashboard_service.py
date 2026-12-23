@@ -1,12 +1,12 @@
 ﻿from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import CurrentStockProjection, Household, QuarantineQueue
+from app.db.models import CurrentStockProjection, Household, Product, QuarantineQueue
 from app.db.session import SessionLocal
 from app.ingest.guardrail import review_quarantine_item
 from app.recipes.engine import RankedRecipe, RecipeCandidate, select_diverse_safe_recipes
@@ -24,9 +24,19 @@ class QuarantineSummary:
 
 
 @dataclass(frozen=True)
+class StockRow:
+    product_id: int
+    product_name: str
+    lot_code: str
+    quantity: Decimal
+    unit: str
+    expires_on: date | None
+
+
+@dataclass(frozen=True)
 class DashboardSnapshot:
     household_name: str
-    stock_rows: list[tuple[int, str, str, str]]
+    stock_rows: list[StockRow]
     quarantine_rows: list[QuarantineSummary]
     outage: OutageSimulationResult
     recipes: list[RankedRecipe]
@@ -86,20 +96,32 @@ def load_dashboard_snapshot(
             db.add(household)
             db.flush()
 
-        projections = list(
-            db.scalars(
-                select(CurrentStockProjection).where(
-                    CurrentStockProjection.household_id == household.id
+        projections = db.execute(
+            select(CurrentStockProjection, Product.name)
+            .join(Product, Product.id == CurrentStockProjection.product_id)
+            .where(
+                CurrentStockProjection.household_id == household.id,
+                CurrentStockProjection.quantity > Decimal("0"),
+            )
+            .order_by(
+                CurrentStockProjection.nearest_expiry.is_(None),
+                CurrentStockProjection.nearest_expiry.asc(),
+                Product.name.asc(),
+            )
+        ).all()
+        stock_rows: list[StockRow] = []
+        stock_map: dict[str, Decimal] = {}
+        for p, product_name in projections:
+            stock_rows.append(
+                StockRow(
+                    product_id=p.product_id,
+                    product_name=product_name,
+                    lot_code=p.lot_code,
+                    quantity=Decimal(str(p.quantity)),
+                    unit=p.unit,
+                    expires_on=p.nearest_expiry.date() if p.nearest_expiry else None,
                 )
             )
-        )
-        stock_rows: list[tuple[int, str, str, str]] = []
-        stock_map: dict[str, Decimal] = {}
-        for p in projections:
-            lot = p.lot_code or "-"
-            qty_str = f"{Decimal(str(p.quantity))} {p.unit}"
-            exp_str = p.nearest_expiry.isoformat() if p.nearest_expiry else "-"
-            stock_rows.append((p.product_id, lot, qty_str, exp_str))
             stock_map[f"product_{p.product_id}"] = Decimal(str(p.quantity))
 
         q_items = list(

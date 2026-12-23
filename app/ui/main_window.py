@@ -10,12 +10,14 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QComboBox,
     QDateEdit,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -42,12 +44,17 @@ from app.ui.crisis_actions import (
     trigger_outage_crisis,
     trigger_spoiled_lot_crisis,
 )
-from app.ui.dashboard_service import DashboardSnapshot, decide_quarantine, load_dashboard_snapshot
+from app.ui.dashboard_service import (
+    DashboardSnapshot,
+    StockRow,
+    decide_quarantine,
+    load_dashboard_snapshot,
+)
 from app.ui.photo_ingest_service import (
     ProductPhotoBundle,
     analyze_product_photos,
 )
-from app.ui.stock_entry_service import add_stock_entry
+from app.ui.stock_entry_service import add_stock_entry, format_quantity, remove_stock_entry
 
 APP_QSS = """
 QMainWindow, QWidget#RootCanvas {
@@ -372,6 +379,9 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_stock_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
@@ -395,7 +405,10 @@ class MainWindow(QMainWindow):
         self.inp_qty.setRange(0.1, 9999.0)
         self.inp_qty.setValue(1.0)
         self.inp_qty.setDecimals(2)
+        self.inp_unit = QComboBox()
+        self.inp_unit.addItems(["adet", "g", "kg", "ml", "l"])
         self.inp_exp = QDateEdit()
+        self.inp_exp.setDisplayFormat("dd.MM.yyyy")
         self.inp_exp.setCalendarPopup(True)
         self.inp_exp.setDate(QDate.currentDate().addDays(7))
         self.btn_add_stock = QPushButton("Deftere Ekle")
@@ -405,6 +418,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.inp_product, stretch=2)
         row.addWidget(self.inp_lot, stretch=2)
         row.addWidget(self.inp_qty, stretch=1)
+        row.addWidget(self.inp_unit)
         row.addWidget(self.inp_exp, stretch=1)
         row.addWidget(self.btn_add_stock)
         form_lay.addLayout(row)
@@ -482,9 +496,27 @@ class MainWindow(QMainWindow):
             )
         )
         self.tbl_stock = self._make_table(["Ürün", "Parti Kodu", "Miktar", "Son Tüketim"])
+        self.tbl_stock.setMinimumHeight(260)
+        self.tbl_stock.verticalHeader().setDefaultSectionSize(34)
         lay.addWidget(self.tbl_stock)
-        layout.addWidget(card)
-        return page
+
+        stock_actions = QHBoxLayout()
+        self.btn_consume = QPushButton("Tüket")
+        self.btn_consume.setProperty("tone", "primary")
+        self.btn_consume.clicked.connect(lambda: self._remove_selected_stock("consume"))
+        self.btn_spoiled = QPushButton("Bozuldu")
+        self.btn_spoiled.setProperty("tone", "danger")
+        self.btn_spoiled.clicked.connect(lambda: self._remove_selected_stock("spoilage"))
+        stock_actions.addWidget(self.btn_consume)
+        stock_actions.addWidget(self.btn_spoiled)
+        stock_actions.addStretch()
+        lay.addLayout(stock_actions)
+
+        # Dolap listesi üstte, ekleme formu altta
+        layout.insertWidget(0, card)
+        layout.addStretch()
+        scroll.setWidget(page)
+        return scroll
 
     def _build_security_page(self) -> QWidget:
         page = QWidget()
@@ -615,6 +647,7 @@ class MainWindow(QMainWindow):
         tbl.setHorizontalHeaderLabels(headers)
         tbl.setAlternatingRowColors(True)
         tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        tbl.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tbl.verticalHeader().setVisible(False)
         header = tbl.horizontalHeader()
@@ -675,14 +708,13 @@ class MainWindow(QMainWindow):
             f"{outage_hours} saatlik kesintide {snap.outage.total_at_risk_items} ürün riskli."
         )
 
-        self.tbl_stock.setMinimumHeight(260)
-        self.tbl_stock.verticalHeader().setDefaultSectionSize(34)
+        self.tbl_stock.clearSelection()
         self.tbl_stock.setRowCount(len(snap.stock_rows))
-        for r_idx, (pid, lot, qty, exp) in enumerate(snap.stock_rows):
-            self.tbl_stock.setItem(r_idx, 0, QTableWidgetItem(f"Ürün #{pid}"))
-            self.tbl_stock.setItem(r_idx, 1, QTableWidgetItem(lot))
-            self.tbl_stock.setItem(r_idx, 2, QTableWidgetItem(qty))
-            self.tbl_stock.setItem(r_idx, 3, QTableWidgetItem(exp))
+        for r_idx, stock in enumerate(snap.stock_rows):
+            qty = f"{format_quantity(stock.quantity)} {stock.unit}"
+            exp = stock.expires_on.strftime("%d.%m.%Y") if stock.expires_on else "-"
+            for c_idx, text in enumerate((stock.product_name, stock.lot_code or "-", qty, exp)):
+                self.tbl_stock.setItem(r_idx, c_idx, QTableWidgetItem(text))
 
         self.tbl_quarantine.setRowCount(len(snap.quarantine_rows))
         for r_idx, q in enumerate(snap.quarantine_rows):
@@ -708,11 +740,13 @@ class MainWindow(QMainWindow):
         bar_set = QBarSet("Riskli Miktar")
         bar_set.setColor(QColor("#C46D3B"))
         categories: list[str] = []
+        names = {row.product_id: row.product_name for row in snap.stock_rows}
         max_val = 1.0
         for item in snap.outage.items[:6]:
             val = float(item.at_risk_qty)
             bar_set.append(val)
-            categories.append(f"#{item.product_id} {item.lot_code or ''}".strip())
+            name = names.get(item.product_id, f"#{item.product_id}")
+            categories.append(f"{name[:14]} {item.lot_code}".strip())
             max_val = max(max_val, val * 1.25)
         series.append(bar_set)
 
@@ -920,6 +954,7 @@ class MainWindow(QMainWindow):
                 lot_code=effective_lot,
                 quantity=qty,
                 expires_on_iso=exp_iso,
+                unit=self.inp_unit.currentText(),
             )
         except Exception as exc:
             QMessageBox.warning(self, "Kayıt Eklenemedi", str(exc))
@@ -935,16 +970,58 @@ class MainWindow(QMainWindow):
                     product_name=product,
                     category=self._last_detected_category or "Genel Mutfak",
                     quantity_hint=str(qty),
-                    unit_hint="adet",
+                    unit_hint=self.inp_unit.currentText(),
                 )
             )
             self._last_detected_barcode = ""
+        self.inp_unit.setCurrentIndex(0)
         self.reload_data()
         QMessageBox.information(
             self,
             "Kaydedildi",
             f"Ürün ledger'a eklendi (Kayıt #{ledger_id}).",
         )
+
+    def _selected_stock(self) -> StockRow | None:
+        if self._snapshot is None:
+            return None
+        selected = self.tbl_stock.selectionModel().selectedRows()
+        if not selected:
+            return None
+        row = selected[0].row()
+        rows = self._snapshot.stock_rows
+        return rows[row] if 0 <= row < len(rows) else None
+
+    def _remove_selected_stock(self, reason: Literal["consume", "spoilage"]) -> None:
+        title = "Tüket" if reason == "consume" else "Bozuldu"
+        stock = self._selected_stock()
+        if stock is None:
+            QMessageBox.warning(self, "Seçim Gerekli", "Önce listeden bir ürün seçin.")
+            return
+        available = float(stock.quantity)
+        value, accepted = QInputDialog.getDouble(
+            self,
+            title,
+            f"{stock.product_name}: ne kadar düşülsün?\n"
+            f"Stokta {format_quantity(stock.quantity)} {stock.unit} var.",
+            min(1.0, available) if stock.unit == "adet" else available,
+            0.001,
+            available,
+            3,
+        )
+        if not accepted:
+            return
+        try:
+            remove_stock_entry(
+                product_name=stock.product_name,
+                lot_code=stock.lot_code,
+                quantity=Decimal(str(value)),
+                reason=reason,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Stoktan Düşülemedi", str(exc))
+            return
+        self.reload_data()
 
     def _review_selected(self, decision: Literal["approved", "rejected"]) -> None:
         row = self.tbl_quarantine.currentRow()
