@@ -1,12 +1,12 @@
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QValueAxis
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -35,11 +35,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core.ingredients import ALLERGENS_TR, ingredient_name
+from app.core.ingredients import ALLERGENS_TR, fold_tr, ingredient_name
 from app.ingest.barcode_adapter import (
     BarcodeCatalogEntry,
     save_catalog_entry,
 )
+from app.recipes.engine import RankedRecipe
 from app.ui.camera_dialog import CameraCaptureDialog
 from app.ui.crisis_actions import (
     trigger_malicious_receipt_crisis,
@@ -50,6 +51,7 @@ from app.ui.dashboard_service import (
     DashboardSnapshot,
     StockRow,
     decide_quarantine,
+    expiry_status,
     load_dashboard_snapshot,
 )
 from app.ui.household_service import load_household_allergens, save_household_allergens
@@ -162,15 +164,73 @@ QHeaderView::section {
     border: none;
     border-bottom: 1px solid #DCD3C2;
 }
+QScrollArea, QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+QPushButton:disabled,
+QPushButton[tone="primary"]:disabled,
+QPushButton[tone="danger"]:disabled {
+    background-color: #ECE7DC;
+    color: #A19C90;
+    border: 1px solid #E0D9CA;
+}
+QLineEdit, QTextEdit, QListWidget {
+    background-color: #FFFFFF;
+    border: 1px solid #D4C9B6;
+    border-radius: 8px;
+    padding: 6px 8px;
+}
+QLineEdit:focus {
+    border: 1px solid #3E634D;
+}
+QDoubleSpinBox, QComboBox, QDateEdit {
+    min-height: 30px;
+}
+QFrame#RecipeCard {
+    background-color: #FAF6EE;
+    border: 1px solid #E2D9C8;
+    border-radius: 12px;
+}
+QLabel#RecipeTitle {
+    font-size: 14px;
+    font-weight: 700;
+    color: #26382C;
+}
+QLabel#FieldLabel {
+    font-size: 12px;
+    font-weight: 600;
+    color: #4F5C52;
+}
+QLabel#EmptyState {
+    color: #5E6B60;
+    padding: 22px;
+}
+QLabel[chip="ok"], QLabel[chip="warn"] {
+    border-radius: 9px;
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel[chip="ok"] {
+    background-color: #DCE8DF;
+    color: #2D4737;
+}
+QLabel[chip="warn"] {
+    background-color: #FBE8C8;
+    color: #7A4A12;
+}
 """
+
+_STOCK_ROW_HEIGHT = 36
+_STATUS_COLORS = {"expired": ("#F6D9D5", "#7A2A23"), "soon": ("#FBE8C8", "#7A4A12")}
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Akıllı Mutfak Defteri")
-        self.resize(1260, 820)
-        self.setMinimumSize(1020, 680)
+        self.resize(1180, 740)
+        self.setMinimumSize(960, 600)
         self._snapshot: DashboardSnapshot | None = None
         self._product_photos: list[Path] = []
         self._last_detected_barcode: str = ""
@@ -188,12 +248,12 @@ class MainWindow(QMainWindow):
         shell.setSpacing(14)
 
         shell.addWidget(self._build_header())
-        shell.addWidget(self._build_kpi_strip())
         shell.addWidget(self._build_nav_bar())
 
         self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_fridge_page())
+        self.stack.addWidget(self._build_add_page())
         self.stack.addWidget(self._build_overview_page())
-        self.stack.addWidget(self._build_stock_page())
         self.stack.addWidget(self._build_security_page())
         self.stack.addWidget(self._build_crisis_page())
         self.stack.addWidget(self._build_settings_page())
@@ -213,7 +273,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Akıllı Mutfak Defteri")
         title.setObjectName("BrandTitle")
         sub = QLabel(
-            "Dolaptakileri takip et, şüpheli fişleri ayıkla ve kesintide neyin bozulacağını gör."
+            "Dolabında ne var, neyin tarihi yaklaşıyor ve bugün ne pişirebilirsin?"
         )
         sub.setObjectName("BrandSub")
         text_col.addWidget(title)
@@ -245,7 +305,7 @@ class MainWindow(QMainWindow):
             "İnceleme Bekleyen", "0", "Şüpheli fiş/girdi"
         )
         self.kpi_risk, self.kpi_risk_sub = self._make_kpi_card(
-            "Kesinti Riski (6s)", "0", "Dikkat gereken ürün"
+            "Kesinti Riski (6 saat)", "0", "Dikkat gereken ürün"
         )
         self.kpi_recipes, self.kpi_recipes_sub = self._make_kpi_card(
             "Bugünkü Öneriler", "0", "Dolaba uygun tarif"
@@ -290,10 +350,11 @@ class MainWindow(QMainWindow):
         row.setSpacing(8)
 
         labels = [
+            "Dolabım",
+            "Ürün Ekle",
             "Genel Bakış",
-            "Dolap & Tarifler",
             "Şüpheli Girdiler",
-            "Kriz Simülatörü",
+            "Demo",
             "Ayarlar",
         ]
         for idx, text in enumerate(labels):
@@ -330,6 +391,7 @@ class MainWindow(QMainWindow):
         b_lay.setContentsMargins(16, 12, 16, 12)
         b_lay.addWidget(self.banner_status)
         layout.addWidget(banner)
+        layout.addWidget(self._build_kpi_strip())
 
         charts_row = QHBoxLayout()
         charts_row.setSpacing(14)
@@ -338,9 +400,9 @@ class MainWindow(QMainWindow):
         waste_card.setObjectName("Card")
         w_lay = QVBoxLayout(waste_card)
         w_lay.addWidget(self._section_label(
-            "Kesintide Bozulma Riski", "Hangi ürün daha hızlı etkileniyor?"
+            "Kesintide Bozulma Riski", "6 saatlik kesintide ürünün yüzde kaçı riskte?"
         ))
-        self.waste_chart_view = QChartView(self._build_chart("İsraf Riski", "Miktar"))
+        self.waste_chart_view = QChartView()
         self.waste_chart_view.setMinimumHeight(290)
         self.waste_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
         w_lay.addWidget(self.waste_chart_view)
@@ -352,7 +414,7 @@ class MainWindow(QMainWindow):
         d_lay.addWidget(self._section_label(
             "Tariflerin Dolaba Uyumu", "Malzemelerin yüzde kaçı dolapta?"
         ))
-        self.diversity_chart_view = QChartView(self._build_chart("Dolaba Uyum", "Uyum (%)"))
+        self.diversity_chart_view = QChartView()
         self.diversity_chart_view.setMinimumHeight(290)
         self.diversity_chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
         d_lay.addWidget(self.diversity_chart_view)
@@ -360,53 +422,288 @@ class MainWindow(QMainWindow):
 
         layout.addLayout(charts_row)
 
-        quick_card = QFrame()
-        quick_card.setObjectName("Card")
-        q_lay = QVBoxLayout(quick_card)
-        q_lay.addWidget(self._section_label("Hızlı Deneme", "Tek tıkla senaryo aç ve sonucu gör"))
-        q_btns = QHBoxLayout()
-        b1 = QPushButton("Bozuk Parti Testi")
-        b1.setProperty("tone", "danger")
-        b1.clicked.connect(self._run_spoiled_lot_crisis)
-        b2 = QPushButton("Hileli Fiş Testi")
-        b2.setProperty("tone", "warn")
-        b2.clicked.connect(self._run_malicious_receipt_crisis)
-        b3 = QPushButton("6 Saat Kesinti")
-        b3.setProperty("tone", "primary")
-        b3.clicked.connect(self._run_outage_sim)
-        q_btns.addWidget(b1)
-        q_btns.addWidget(b2)
-        q_btns.addWidget(b3)
-        q_btns.addStretch()
-        q_lay.addLayout(q_btns)
-        layout.addWidget(quick_card)
-
+        layout.addStretch()
         scroll.setWidget(page)
         return scroll
 
-    def _build_stock_page(self) -> QWidget:
+    @staticmethod
+    def _scroll_page() -> tuple[QScrollArea, QVBoxLayout]:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(12)
+        scroll.setWidget(page)
+        return scroll, layout
 
-        form_card = QFrame()
-        form_card.setObjectName("Card")
-        form_lay = QVBoxLayout(form_card)
-        form_lay.addWidget(
+    def _build_fridge_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
+
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 14)
+
+        top = QHBoxLayout()
+        top.addWidget(
+            self._section_label("Dolabım", "Tarihi en yakın olan üstte. Düşmek için satır seçin."),
+            stretch=1,
+        )
+        self.inp_search = QLineEdit()
+        self.inp_search.setPlaceholderText("Ürün ara")
+        self.inp_search.setClearButtonEnabled(True)
+        self.inp_search.setFixedWidth(220)
+        self.inp_search.textChanged.connect(self._filter_stock)
+        top.addWidget(self.inp_search)
+        lay.addLayout(top)
+
+        self.lbl_expiry_summary = QLabel()
+        self.lbl_expiry_summary.setProperty("chip", "warn")
+        lay.addWidget(self.lbl_expiry_summary, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.tbl_stock = self._make_table(
+            ["Ürün", "Miktar", "Son Tüketim", "Durum", "Parti Kodu"]
+        )
+        header = self.tbl_stock.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tbl_stock.verticalHeader().setDefaultSectionSize(_STOCK_ROW_HEIGHT)
+        self.tbl_stock.itemSelectionChanged.connect(self._update_stock_buttons)
+        lay.addWidget(self.tbl_stock)
+
+        self.lbl_stock_empty = QLabel("Dolap boş. İlk ürünü \"Ürün Ekle\" sekmesinden ekleyin.")
+        self.lbl_stock_empty.setObjectName("EmptyState")
+        self.lbl_stock_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.lbl_stock_empty)
+
+        actions = QHBoxLayout()
+        self.btn_consume = QPushButton("Tüket")
+        self.btn_consume.setProperty("tone", "primary")
+        self.btn_consume.clicked.connect(lambda: self._remove_selected_stock("consume"))
+        self.btn_spoiled = QPushButton("Bozuldu")
+        self.btn_spoiled.setProperty("tone", "danger")
+        self.btn_spoiled.clicked.connect(lambda: self._remove_selected_stock("spoilage"))
+        actions.addWidget(self.btn_consume)
+        actions.addWidget(self.btn_spoiled)
+        actions.addStretch()
+        lay.addLayout(actions)
+        self._update_stock_buttons()
+
+        layout.addWidget(card)
+        layout.addWidget(self._build_recipe_card())
+        layout.addStretch()
+        return scroll
+
+    def _build_recipe_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(
             self._section_label(
-                "Dolaba Yeni Ürün Ekle",
-                "Bilgiler güvenli kayıt defterine (append-only ledger) işlenir.",
+                "Dolaptakilerle Ne Pişer?",
+                "Miktar hesaplanmaz. Tuz, su, sıvı yağ ve baharat evde var sayılır.",
             )
         )
-        row = QHBoxLayout()
-        row.setSpacing(8)
+        self.recipe_box = QWidget()
+        self.recipe_grid = QGridLayout(self.recipe_box)
+        self.recipe_grid.setContentsMargins(0, 0, 0, 0)
+        self.recipe_grid.setSpacing(10)
+        self.recipe_grid.setColumnStretch(0, 1)
+        self.recipe_grid.setColumnStretch(1, 1)
+        lay.addWidget(self.recipe_box)
+        self.lbl_allergen_note = QLabel()
+        self.lbl_allergen_note.setObjectName("MutedHint")
+        self.lbl_allergen_note.setWordWrap(True)
+        lay.addWidget(self.lbl_allergen_note)
+        return card
+
+    @staticmethod
+    def _recipe_tile(recipe: RankedRecipe) -> QFrame:
+        tile = QFrame()
+        tile.setObjectName("RecipeCard")
+        lay = QVBoxLayout(tile)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(4)
+
+        top = QHBoxLayout()
+        title = QLabel(recipe.title)
+        title.setObjectName("RecipeTitle")
+        title.setWordWrap(True)
+        chip = QLabel(f"{len(recipe.missing)} eksik" if recipe.missing else "Hepsi var")
+        chip.setProperty("chip", "warn" if recipe.missing else "ok")
+        top.addWidget(title, stretch=1)
+        top.addWidget(chip, alignment=Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+
+        lines = [f"{recipe.prep_minutes} dk"]
+        lines.append("Dolapta: " + ", ".join(ingredient_name(i) for i in recipe.available))
+        if recipe.missing:
+            lines.append("Eksik: " + ", ".join(ingredient_name(i) for i in recipe.missing))
+        if recipe.uses_expiring:
+            lines.append("Tarihi yaklaşan bir ürünü değerlendirir")
+        for text in lines:
+            line = QLabel(text)
+            line.setObjectName("MutedHint")
+            line.setWordWrap(True)
+            lay.addWidget(line)
+        lay.addStretch()
+        return tile
+
+    def _show_recipes(self, recipes: list[RankedRecipe]) -> None:
+        while self.recipe_grid.count():
+            item = self.recipe_grid.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        if not recipes:
+            empty = QLabel(
+                "Dolaptakilere uyan tarif yok. Pirinç, yumurta, domates gibi temel "
+                "malzemeler ekledikçe öneriler burada görünür."
+            )
+            empty.setObjectName("EmptyState")
+            empty.setWordWrap(True)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.recipe_grid.addWidget(empty, 0, 0, 1, 2)
+            return
+        for idx, recipe in enumerate(recipes):
+            self.recipe_grid.addWidget(self._recipe_tile(recipe), idx // 2, idx % 2)
+
+    def _show_stock(self, rows: list[StockRow]) -> None:
+        today = date.today()
+        self.tbl_stock.clearSelection()
+        self.tbl_stock.setRowCount(len(rows))
+        attention = 0
+        for r_idx, stock in enumerate(rows):
+            status, level = expiry_status(stock.expires_on, today)
+            attention += level != "ok"
+            cells = (
+                stock.product_name,
+                f"{format_quantity(stock.quantity)} {stock.unit}",
+                stock.expires_on.strftime("%d.%m.%Y") if stock.expires_on else "-",
+                status,
+                stock.lot_code or "-",
+            )
+            for c_idx, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if c_idx == 3 and level in _STATUS_COLORS:
+                    background, foreground = _STATUS_COLORS[level]
+                    item.setBackground(QColor(background))
+                    item.setForeground(QColor(foreground))
+                self.tbl_stock.setItem(r_idx, c_idx, item)
+
+        self.lbl_expiry_summary.setText(f"{attention} ürünün tarihi geçti veya yaklaşıyor")
+        self.lbl_expiry_summary.setVisible(attention > 0)
+        self.lbl_stock_empty.setVisible(not rows)
+        self.tbl_stock.setVisible(bool(rows))
+        shown = min(max(len(rows), 3), 10)
+        header_height = max(self.tbl_stock.horizontalHeader().sizeHint().height(), 36)
+        self.tbl_stock.setFixedHeight(header_height + shown * _STOCK_ROW_HEIGHT + 6)
+        self._filter_stock(self.inp_search.text())
+        self._update_stock_buttons()
+
+    def _filter_stock(self, text: str) -> None:
+        needle = fold_tr(text.strip())
+        self.tbl_stock.clearSelection()
+        for row in range(self.tbl_stock.rowCount()):
+            item = self.tbl_stock.item(row, 0)
+            name = fold_tr(item.text()) if item is not None else ""
+            self.tbl_stock.setRowHidden(row, needle not in name)
+
+    def _update_stock_buttons(self) -> None:
+        selected = self._selected_stock() is not None
+        self.btn_consume.setEnabled(selected)
+        self.btn_spoiled.setEnabled(selected)
+
+    def _build_add_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
+
+        photo_card = QFrame()
+        photo_card.setObjectName("Card")
+        photo_lay = QVBoxLayout(photo_card)
+        photo_lay.setContentsMargins(16, 14, 16, 14)
+        photo_lay.addWidget(
+            self._section_label(
+                "1. Etiket fotoğrafları (isteğe bağlı)",
+                "Ön yüz, barkodlu arka yüz ve SKT baskısının yakın çekimi yeterli.",
+            )
+        )
+
+        photo_row = QHBoxLayout()
+        photo_row.setSpacing(8)
+        self.btn_add_photos = QPushButton("Fotoğraf Seç")
+        self.btn_camera = QPushButton("Kamera Aç")
+        self.btn_remove_photo = QPushButton("Seçileni Kaldır")
+        self.btn_clear_photos = QPushButton("Tümünü Temizle")
+        self.btn_analyze = QPushButton("Etiketi Oku")
+        self.btn_analyze.setProperty("tone", "warn")
+        self.btn_add_photos.clicked.connect(self._pick_photos)
+        self.btn_camera.clicked.connect(self._open_camera_fallback)
+        self.btn_remove_photo.clicked.connect(self._remove_selected_photo)
+        self.btn_clear_photos.clicked.connect(self._clear_photos)
+        self.btn_analyze.clicked.connect(self._analyze_selected_photos)
+        for button in (
+            self.btn_add_photos,
+            self.btn_camera,
+            self.btn_remove_photo,
+            self.btn_clear_photos,
+        ):
+            photo_row.addWidget(button)
+        photo_row.addStretch()
+        photo_row.addWidget(self.btn_analyze)
+        photo_lay.addLayout(photo_row)
+
+        self.lst_photos = QListWidget()
+        self.lst_photos.setFixedHeight(92)
+        photo_lay.addWidget(self.lst_photos)
+
+        self.thumb_scroll = QScrollArea()
+        self.thumb_scroll.setWidgetResizable(True)
+        self.thumb_scroll.setFixedHeight(128)
+        self.thumb_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.thumb_container = QWidget()
+        self.thumb_layout = QHBoxLayout(self.thumb_container)
+        self.thumb_layout.setContentsMargins(2, 2, 2, 2)
+        self.thumb_layout.setSpacing(8)
+        self.thumb_layout.addStretch()
+        self.thumb_scroll.setWidget(self.thumb_container)
+        photo_lay.addWidget(self.thumb_scroll)
+
+        self.lbl_photo_status = QLabel("Henüz fotoğraf eklenmedi.")
+        self.lbl_photo_status.setObjectName("MutedHint")
+        self.lbl_photo_status.setWordWrap(True)
+        photo_lay.addWidget(self.lbl_photo_status)
+
+        self.txt_analysis_result = QTextEdit()
+        self.txt_analysis_result.setReadOnly(True)
+        self.txt_analysis_result.setFixedHeight(130)
+        photo_lay.addWidget(self.txt_analysis_result)
+
+        layout.addWidget(self._build_entry_form())
+        layout.insertWidget(0, photo_card)
+        layout.addStretch()
+        self._refresh_photo_list()
+        return scroll
+
+    def _build_entry_form(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("Card")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(
+            self._section_label(
+                "2. Ürün bilgileri", "Etiketten okunanları kontrol edin veya elle doldurun."
+            )
+        )
+
         self.inp_product = QLineEdit()
-        self.inp_product.setPlaceholderText("Ürün adı (ör. Günlük Süt)")
+        self.inp_product.setPlaceholderText("Örneğin Günlük Süt")
         self.inp_lot = QLineEdit()
-        self.inp_lot.setPlaceholderText("Parti kodu (ör. L-MILK-10)")
+        self.inp_lot.setPlaceholderText("Boş bırakılırsa otomatik verilir")
         self.inp_qty = QDoubleSpinBox()
         self.inp_qty.setRange(0.1, 9999.0)
         self.inp_qty.setValue(1.0)
@@ -418,132 +715,29 @@ class MainWindow(QMainWindow):
         self.inp_exp.setCalendarPopup(True)
         self.inp_exp.setDate(QDate.currentDate().addDays(7))
         self.inp_exp.dateChanged.connect(self._mark_expiry_checked)
-        self.btn_add_stock = QPushButton("Deftere Ekle")
+        self.btn_add_stock = QPushButton("Dolaba Ekle")
         self.btn_add_stock.setProperty("tone", "primary")
         self.btn_add_stock.clicked.connect(self._handle_add_stock)
 
-        row.addWidget(self.inp_product, stretch=2)
-        row.addWidget(self.inp_lot, stretch=2)
-        row.addWidget(self.inp_qty, stretch=1)
-        row.addWidget(self.inp_unit)
-        row.addWidget(self.inp_exp, stretch=1)
-        row.addWidget(self.btn_add_stock)
-        form_lay.addLayout(row)
-
-        photo_hint = QLabel(
-            "Ürünle ilgili istediğin kadar fotoğraf ekleyebilirsin "
-            "(ön yüz, arka yüz, içindekiler, barkod, SKT vb.)."
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        fields: tuple[tuple[str, QWidget, int], ...] = (
+            ("Ürün adı", self.inp_product, 4),
+            ("Miktar", self.inp_qty, 2),
+            ("Birim", self.inp_unit, 1),
+            ("Son tüketim", self.inp_exp, 2),
+            ("Parti kodu", self.inp_lot, 3),
         )
-        photo_hint.setObjectName("MutedHint")
-        photo_hint.setWordWrap(True)
-        form_lay.addWidget(photo_hint)
-
-        photo_row = QHBoxLayout()
-        photo_row.setSpacing(8)
-        self.btn_add_photos = QPushButton("Fotoğraf Ekle (Çoklu)")
-        self.btn_remove_photo = QPushButton("Seçileni Kaldır")
-        self.btn_clear_photos = QPushButton("Tümünü Temizle")
-        self.btn_camera = QPushButton("Kamera Aç")
-        self.btn_analyze = QPushButton("Fotoğrafları Analiz Et")
-        self.btn_analyze.setProperty("tone", "warn")
-
-        self.btn_add_photos.clicked.connect(self._pick_photos)
-        self.btn_remove_photo.clicked.connect(self._remove_selected_photo)
-        self.btn_clear_photos.clicked.connect(self._clear_photos)
-        self.btn_camera.clicked.connect(self._open_camera_fallback)
-        self.btn_analyze.clicked.connect(self._analyze_selected_photos)
-
-        for b in (
-            self.btn_add_photos,
-            self.btn_remove_photo,
-            self.btn_clear_photos,
-            self.btn_camera,
-            self.btn_analyze,
-        ):
-            photo_row.addWidget(b)
-        photo_row.addStretch()
-        form_lay.addLayout(photo_row)
-
-        self.lst_photos = QListWidget()
-        self.lst_photos.setMaximumHeight(82)
-        form_lay.addWidget(self.lst_photos)
-
-        self.thumb_scroll = QScrollArea()
-        self.thumb_scroll.setWidgetResizable(True)
-        self.thumb_scroll.setMaximumHeight(124)
-        self.thumb_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.thumb_container = QWidget()
-        self.thumb_layout = QHBoxLayout(self.thumb_container)
-        self.thumb_layout.setContentsMargins(2, 2, 2, 2)
-        self.thumb_layout.setSpacing(8)
-        self.thumb_layout.addStretch()
-        self.thumb_scroll.setWidget(self.thumb_container)
-        form_lay.addWidget(self.thumb_scroll)
-
-        self.lbl_photo_status = QLabel("Analiz durumu: Henüz fotoğraf eklenmedi.")
-        self.lbl_photo_status.setObjectName("MutedHint")
-        self.lbl_photo_status.setWordWrap(True)
-        form_lay.addWidget(self.lbl_photo_status)
-
-        self.txt_analysis_result = QTextEdit()
-        self.txt_analysis_result.setReadOnly(True)
-        self.txt_analysis_result.setMaximumHeight(92)
-        self.txt_analysis_result.setPlaceholderText("Analiz çıktısı burada görünür.")
-        form_lay.addWidget(self.txt_analysis_result)
-
-        layout.addWidget(form_card)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        lay = QVBoxLayout(card)
-        lay.addWidget(
-            self._section_label(
-                "Dolaptaki Güncel Stok",
-                "Tüm hareketler kayıt defterinden türetilir; gizli oynama yoktur.",
-            )
-        )
-        self.tbl_stock = self._make_table(["Ürün", "Parti Kodu", "Miktar", "Son Tüketim"])
-        self.tbl_stock.setMinimumHeight(260)
-        self.tbl_stock.verticalHeader().setDefaultSectionSize(34)
-        lay.addWidget(self.tbl_stock)
-
-        stock_actions = QHBoxLayout()
-        self.btn_consume = QPushButton("Tüket")
-        self.btn_consume.setProperty("tone", "primary")
-        self.btn_consume.clicked.connect(lambda: self._remove_selected_stock("consume"))
-        self.btn_spoiled = QPushButton("Bozuldu")
-        self.btn_spoiled.setProperty("tone", "danger")
-        self.btn_spoiled.clicked.connect(lambda: self._remove_selected_stock("spoilage"))
-        stock_actions.addWidget(self.btn_consume)
-        stock_actions.addWidget(self.btn_spoiled)
-        stock_actions.addStretch()
-        lay.addLayout(stock_actions)
-
-        # Dolap listesi üstte, ekleme formu altta
-        layout.insertWidget(0, card)
-        layout.insertWidget(1, self._build_recipe_card())
-        layout.addStretch()
-        scroll.setWidget(page)
-        return scroll
-
-    def _build_recipe_card(self) -> QFrame:
-        card = QFrame()
-        card.setObjectName("Card")
-        lay = QVBoxLayout(card)
-        lay.addWidget(
-            self._section_label(
-                "Dolaptakilerle Ne Pişer?",
-                "Miktar hesaplanmaz. Tuz, su, sıvı yağ ve baharat evde var sayılır.",
-            )
-        )
-        self.tbl_recipes = self._make_table(["Tarif", "Süre", "Dolapta Var", "Eksik"])
-        self.tbl_recipes.setMinimumHeight(220)
-        self.tbl_recipes.verticalHeader().setDefaultSectionSize(34)
-        lay.addWidget(self.tbl_recipes)
-        self.lbl_allergen_note = QLabel()
-        self.lbl_allergen_note.setObjectName("MutedHint")
-        self.lbl_allergen_note.setWordWrap(True)
-        lay.addWidget(self.lbl_allergen_note)
+        for column, (text, widget, stretch) in enumerate(fields):
+            label = QLabel(text)
+            label.setObjectName("FieldLabel")
+            grid.addWidget(label, 0, column)
+            grid.addWidget(widget, 1, column)
+            grid.setColumnStretch(column, stretch)
+        lay.addLayout(grid)
+        lay.addSpacing(6)
+        lay.addWidget(self.btn_add_stock, alignment=Qt.AlignmentFlag.AlignRight)
         return card
 
     def _build_settings_page(self) -> QWidget:
@@ -730,19 +924,30 @@ class MainWindow(QMainWindow):
         return tbl
 
     @staticmethod
-    def _build_chart(title: str, y_title: str) -> QChart:
+    def _show_percent_bars(
+        view: QChartView, bars: list[tuple[str, float]], color: str, empty_text: str
+    ) -> None:
+        bar_set = QBarSet("%")
+        bar_set.setColor(QColor(color))
+        for _name, value in bars:
+            bar_set.append(value)
+        series = QBarSeries()
+        series.append(bar_set)
+
         chart = QChart()
-        chart.setTitle(title)
         chart.setBackgroundBrush(QColor("#FFFDF9"))
-        chart.setTitleFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         chart.legend().setVisible(False)
+        chart.addSeries(series)
         axis_x = QBarCategoryAxis()
+        axis_x.append([name for name, _value in bars] or [empty_text])
         axis_y = QValueAxis()
-        axis_y.setTitleText(y_title)
-        axis_y.setRange(0, 10)
+        axis_y.setRange(0, 100)
+        axis_y.setLabelFormat("%.0f%%")
         chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
         chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
-        return chart
+        series.attachAxis(axis_x)
+        series.attachAxis(axis_y)
+        view.setChart(chart)
 
     def reload_data(self, *, outage_hours: int = 6) -> None:
         snap = load_dashboard_snapshot(outage_hours=outage_hours, use_ollama=False)
@@ -781,24 +986,8 @@ class MainWindow(QMainWindow):
             f"{outage_hours} saatlik kesintide {snap.outage.total_at_risk_items} ürün riskli."
         )
 
-        self.tbl_stock.clearSelection()
-        self.tbl_stock.setRowCount(len(snap.stock_rows))
-        for r_idx, stock in enumerate(snap.stock_rows):
-            qty = f"{format_quantity(stock.quantity)} {stock.unit}"
-            exp = stock.expires_on.strftime("%d.%m.%Y") if stock.expires_on else "-"
-            for c_idx, text in enumerate((stock.product_name, stock.lot_code or "-", qty, exp)):
-                self.tbl_stock.setItem(r_idx, c_idx, QTableWidgetItem(text))
-
-        self.tbl_recipes.setRowCount(len(snap.recipes))
-        for r_idx, rec in enumerate(snap.recipes):
-            cells = (
-                rec.title,
-                f"{rec.prep_minutes} dk",
-                ", ".join(ingredient_name(token) for token in rec.available),
-                ", ".join(ingredient_name(token) for token in rec.missing) or "Hepsi var",
-            )
-            for c_idx, text in enumerate(cells):
-                self.tbl_recipes.setItem(r_idx, c_idx, QTableWidgetItem(text))
+        self._show_stock(snap.stock_rows)
+        self._show_recipes(snap.recipes)
         allergen_names = [ALLERGENS_TR.get(code, code) for code in load_household_allergens()]
         self.lbl_allergen_note.setText(
             f"Elenen alerjenler: {', '.join(allergen_names)}. Paketli ürünün etiketine de bakın."
@@ -826,53 +1015,19 @@ class MainWindow(QMainWindow):
         self._update_diversity_chart(snap)
 
     def _update_waste_chart(self, snap: DashboardSnapshot) -> None:
-        series = QBarSeries()
-        bar_set = QBarSet("Riskli Miktar")
-        bar_set.setColor(QColor("#C46D3B"))
-        categories: list[str] = []
         names = {row.product_id: row.product_name for row in snap.stock_rows}
-        max_val = 1.0
-        for item in snap.outage.items[:6]:
-            val = float(item.at_risk_qty)
-            bar_set.append(val)
-            name = names.get(item.product_id, f"#{item.product_id}")
-            categories.append(f"{name[:14]} {item.lot_code}".strip())
-            max_val = max(max_val, val * 1.25)
-        series.append(bar_set)
-
-        chart = self._build_chart(f"Kesinti Riski ({snap.outage.outage_hours}s)", "Miktar")
-        chart.addSeries(series)
-        axis_x = QBarCategoryAxis()
-        axis_x.append(categories or ["Risk yok"])
-        axis_y = QValueAxis()
-        axis_y.setRange(0, max_val)
-        chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
-        chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
-        series.attachAxis(axis_x)
-        series.attachAxis(axis_y)
-        self.waste_chart_view.setChart(chart)
+        # Birimler farklı olduğu için miktar yerine ürünün riskli yüzdesi gösterilir.
+        risks: dict[str, float] = {}
+        for item in snap.outage.items:
+            name = names.get(item.product_id, f"#{item.product_id}")[:16]
+            share = float(item.at_risk_qty / item.quantity) * 100.0 if item.quantity else 0.0
+            risks[name] = max(risks.get(name, 0.0), share)
+        bars = sorted(risks.items(), key=lambda pair: -pair[1])[:5]
+        self._show_percent_bars(self.waste_chart_view, bars, "#C46D3B", "Riskli ürün yok")
 
     def _update_diversity_chart(self, snap: DashboardSnapshot) -> None:
-        series = QBarSeries()
-        bar_set = QBarSet("Uyum")
-        bar_set.setColor(QColor("#3E634D"))
-        categories: list[str] = []
-        for rec in snap.recipes[:5]:
-            bar_set.append(rec.stock_coverage * 100.0)
-            categories.append(rec.title[:14])
-        series.append(bar_set)
-
-        chart = self._build_chart("Dolaba Uyum", "Uyum (%)")
-        chart.addSeries(series)
-        axis_x = QBarCategoryAxis()
-        axis_x.append(categories or ["Öneri yok"])
-        axis_y = QValueAxis()
-        axis_y.setRange(0, 100)
-        chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
-        chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
-        series.attachAxis(axis_x)
-        series.attachAxis(axis_y)
-        self.diversity_chart_view.setChart(chart)
+        bars = [(recipe.title[:16], recipe.stock_coverage * 100.0) for recipe in snap.recipes[:5]]
+        self._show_percent_bars(self.diversity_chart_view, bars, "#3E634D", "Öneri yok")
 
     def _run_spoiled_lot_crisis(self) -> None:
         report = trigger_spoiled_lot_crisis()
@@ -893,6 +1048,12 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Kesinti Simülasyonu", report.summary)
 
     def _refresh_photo_list(self) -> None:
+        has_photos = bool(self._product_photos)
+        self.lst_photos.setVisible(has_photos)
+        self.thumb_scroll.setVisible(has_photos)
+        self.txt_analysis_result.setVisible(has_photos)
+        for button in (self.btn_remove_photo, self.btn_clear_photos, self.btn_analyze):
+            button.setEnabled(has_photos)
         self.lst_photos.clear()
         while self.thumb_layout.count() > 0:
             item = self.thumb_layout.takeAt(0)
@@ -903,7 +1064,7 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
 
         for idx, p in enumerate(self._product_photos, start=1):
-            self.lst_photos.addItem(f"{idx}. {p.name}  ({p})")
+            self.lst_photos.addItem(f"{idx}. {p.name}")
 
             card = QFrame()
             card.setObjectName("KpiCard")
@@ -998,6 +1159,8 @@ class MainWindow(QMainWindow):
                 "Önce en az bir ürün fotoğrafı ekleyin.",
             )
             return
+        self.lbl_photo_status.setText("Etiket okunuyor, bu biraz sürebilir...")
+        self.lbl_photo_status.repaint()
         bundle = ProductPhotoBundle(photos=tuple(self._product_photos))
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -1102,7 +1265,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Kaydedildi",
-            f"Ürün ledger'a eklendi (Kayıt #{ledger_id}).",
+            f"{product} dolaba eklendi (kayıt #{ledger_id}).",
         )
 
     def _selected_stock(self) -> StockRow | None:
@@ -1159,8 +1322,34 @@ class MainWindow(QMainWindow):
         self.reload_data()
 
 
+def apply_theme(app: QApplication) -> None:
+    """Windows koyu temada olsa bile okunur, tutarlı açık renkler kullanır."""
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
+    role = QPalette.ColorRole
+    colors = {
+        role.Window: "#F6F2EA",
+        role.WindowText: "#2B332C",
+        role.Base: "#FFFFFF",
+        role.AlternateBase: "#F7F3EA",
+        role.Text: "#2B332C",
+        role.Button: "#EFE9DD",
+        role.ButtonText: "#26382C",
+        role.ToolTipBase: "#FFFDF9",
+        role.ToolTipText: "#2B332C",
+        role.PlaceholderText: "#8A9388",
+        role.Highlight: "#3E634D",
+        role.HighlightedText: "#FFFDF9",
+    }
+    palette = QPalette()
+    for color_role, value in colors.items():
+        palette.setColor(color_role, QColor(value))
+    app.setPalette(palette)
+
+
 def run_app() -> int:
     app = QApplication(sys.argv)
+    apply_theme(app)
     window = MainWindow()
     window.show()
     return app.exec()

@@ -46,6 +46,18 @@ class DashboardSnapshot:
     recipes: list[RankedRecipe]
 
 
+def expiry_status(expires_on: date | None, today: date) -> tuple[str, str]:
+    """(gösterilecek metin, düzey) döndürür; düzey: ok, soon, expired."""
+    if expires_on is None:
+        return ("-", "ok")
+    days = (expires_on - today).days
+    if days < 0:
+        return ("Tarihi geçti", "expired")
+    if days == 0:
+        return ("Bugün son gün", "soon")
+    return (f"{days} gün kaldı", "soon" if days <= _EXPIRING_DAYS else "ok")
+
+
 def load_dashboard_snapshot(
     *,
     session: Session | None = None,

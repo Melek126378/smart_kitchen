@@ -38,6 +38,7 @@ class RankedRecipe:
     available: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
     prep_minutes: int = 0
+    uses_expiring: bool = False
 
 
 def compute_diversity_score(
@@ -183,6 +184,7 @@ def select_diverse_safe_recipes(
             available=tuple(i for i in cand.ingredients if i in stock_tokens),
             missing=tuple(i for i in cand.ingredients if i not in stock_tokens),
             prep_minutes=cand.prep_minutes,
+            uses_expiring=bool(rescued),
         )
         scored.append((ranked, cand))
 

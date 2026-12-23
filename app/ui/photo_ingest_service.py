@@ -293,7 +293,7 @@ def analyze_product_photos(bundle: ProductPhotoBundle) -> PhotoAnalysisDraft:
         summary_lines.extend(f"  • {w}" for w in warnings[:4])
     summary_lines.append(f"Okunan özet: {excerpt}")
     summary_lines.append(
-        "Not: Otomatik stoğa eklenmedi; kontrol edip Stoğa Ekle'ye basın."
+        "Not: Henüz eklenmedi; bilgileri kontrol edip Dolaba Ekle'ye basın."
     )
 
     if unit_hint != "adet":
