@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 
@@ -106,12 +107,16 @@ class RecipeDialog(QDialog):
         rows: list[StockRow],
         servings: int,
         parent: QWidget | None = None,
+        *,
+        on_shop: Callable[[list[tuple[str, Decimal, str]]], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(recipe.title)
         self.resize(660, 640)
         self._recipe = recipe
         self._rows = rows
+        self._on_shop = on_shop
+        self._shopped = False
         self.plans: list[IngredientPlan] = []
         detail = RECIPE_DETAILS[recipe.recipe_id]
 
@@ -173,6 +178,9 @@ class RecipeDialog(QDialog):
         self.btn_cooked = QPushButton("Pişirdim")
         self.btn_cooked.setProperty("tone", "primary")
         self.btn_cooked.clicked.connect(self.accept)
+        self.btn_shop = QPushButton()
+        self.btn_shop.clicked.connect(self._send_to_shopping)
+        buttons.addWidget(self.btn_shop)
         buttons.addStretch()
         buttons.addWidget(close)
         buttons.addWidget(self.btn_cooked)
@@ -204,3 +212,21 @@ class RecipeDialog(QDialog):
             row.addWidget(status)
             lay.addLayout(row)
         self._ingredients.addWidget(self._list)
+        self._update_shop_button()
+
+    def shopping_items(self) -> list[tuple[str, Decimal, str]]:
+        return [
+            (ingredient_name(plan.token).capitalize(), plan.to_buy, plan.unit)
+            for plan in self.plans
+            if plan.to_buy > 0
+        ]
+
+    def _update_shop_button(self) -> None:
+        self.btn_shop.setVisible(self._on_shop is not None and bool(self.shopping_items()))
+        self.btn_shop.setEnabled(not self._shopped)
+        self.btn_shop.setText("Listeye eklendi" if self._shopped else "Eksikleri Listeye Ekle")
+
+    def _send_to_shopping(self) -> None:
+        if self._on_shop is not None and self._on_shop(self.shopping_items()):
+            self._shopped = True
+            self._update_shop_button()

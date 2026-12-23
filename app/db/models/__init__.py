@@ -6,6 +6,7 @@ from app.db.models.product import Product, ProductVariant
 from app.db.models.quarantine import QuarantineQueue
 from app.db.models.recipe_memory import FlavorProfile, RecipeHistory
 from app.db.models.safety import AllergenCatalog, DrugFoodRule
+from app.db.models.shopping import ShoppingItem
 
 __all__ = [
     "Base",
@@ -20,4 +21,5 @@ __all__ = [
     "QuarantineQueue",
     "FlavorProfile",
     "RecipeHistory",
+    "ShoppingItem",
 ]

@@ -53,6 +53,7 @@ def test_plan_uses_nearest_lot_first_and_skips_expired() -> None:
         ("g", Decimal("200.000")),
     ]
     assert (rice.status, butter.status) == ("enough", "missing")
+    assert (rice.to_buy, butter.to_buy, butter.unit) == (Decimal("0"), Decimal("40"), "g")
 
 
 @pytest.mark.parametrize(

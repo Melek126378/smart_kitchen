@@ -25,6 +25,7 @@ from app.ui import (
     household_service,
     label_reader,
     main_window,
+    shopping_service,
     stock_entry_service,
     summary_service,
 )
@@ -67,6 +68,7 @@ def window(
     monkeypatch.setattr(household_service, "SessionLocal", factory)
     monkeypatch.setattr(summary_service, "SessionLocal", factory)
     monkeypatch.setattr(cooking_service, "SessionLocal", factory)
+    monkeypatch.setattr(shopping_service, "SessionLocal", factory)
     monkeypatch.setattr(main_window, "QMessageBox", _FakeMessageBox)
     monkeypatch.setattr(main_window, "QInputDialog", _FakeInputDialog)
 
@@ -296,3 +298,28 @@ def test_recipe_opens_scales_and_updates_stock(window: main_window.MainWindow) -
     window._undo_last_removal()
     quantity = window.tbl_stock.item(0, 1)
     assert quantity is not None and quantity.text() == "500 g"
+
+
+def test_missing_ingredient_goes_to_list_and_then_to_fridge(
+    window: main_window.MainWindow,
+) -> None:
+    window.inp_product.setText("Pirinç")
+    window.inp_qty.setValue(500)
+    window.inp_unit.setCurrentText("g")
+    window._handle_add_stock()
+    assert window._snapshot is not None
+    recipe = next(r for r in window._snapshot.recipes if r.recipe_id == "R-PILAV")
+    dialog = RecipeDialog(
+        recipe, window._snapshot.stock_rows, 4, window, on_shop=window._add_to_shopping
+    )
+    dialog._send_to_shopping()
+    assert not dialog.btn_shop.isEnabled()
+
+    [item] = shopping_service.load_shopping_list()
+    assert (item.name, item.amount_text) == ("Tereyağı", "40 g")
+    window._start_buying(item)
+    assert window.stack.currentIndex() == main_window._PAGE_ADD
+    assert (window.inp_product.text(), window.inp_unit.currentText()) == ("Tereyağı", "g")
+    window._handle_add_stock()
+    assert shopping_service.load_shopping_list() == []
+    assert {row.product_name for row in window._snapshot.stock_rows} == {"Pirinç", "Tereyağı"}

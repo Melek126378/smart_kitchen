@@ -69,6 +69,15 @@ from app.ui.household_service import load_household_allergens, save_household_al
 from app.ui.label_reader import LabelReader
 from app.ui.photo_ingest_service import PhotoAnalysisDraft, ProductPhotoBundle
 from app.ui.recipe_dialogs import CookDialog, RecipeDialog
+from app.ui.shopping_service import (
+    ShoppingRow,
+    add_shopping_items,
+    load_shopping_list,
+    remove_shopping_item,
+    shopping_text,
+    suggest_finished_products,
+)
+from app.ui.shopping_view import ShoppingView
 from app.ui.stock_entry_service import (
     add_stock_entry,
     correct_stock_entry,
@@ -424,11 +433,12 @@ QProgressBar[level="expired"]::chunk {
     _PAGE_FRIDGE,
     _PAGE_ADD,
     _PAGE_RECIPES,
+    _PAGE_SHOPPING,
     _PAGE_SUMMARY,
     _PAGE_SETTINGS,
     _PAGE_SECURITY,
     _PAGE_DEMO,
-) = range(7)
+) = range(8)
 
 _STOCK_ROW_HEIGHT = 36
 _STATUS_COLORS = {"expired": ("#F6D9D5", "#7A2A23"), "soon": ("#FBE8C8", "#7A4A12")}
@@ -448,6 +458,7 @@ class MainWindow(QMainWindow):
         self._read_token = 0
         self._reader: LabelReader | None = None
         self._last_removal: tuple[int, ...] = ()
+        self._buying: ShoppingRow | None = None
         self._last_detected_category: str = "Genel Mutfak"
         self._nav_buttons: list[QPushButton] = []
         self._hero_target = _PAGE_ADD
@@ -468,6 +479,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._build_fridge_page())
         self.stack.addWidget(self._build_add_page())
         self.stack.addWidget(self._build_recipes_page())
+        self.stack.addWidget(self._build_shopping_page())
         self.stack.addWidget(self._build_overview_page())
         self.stack.addWidget(self._build_settings_page())
         self.stack.addWidget(self._build_security_page())
@@ -501,6 +513,7 @@ class MainWindow(QMainWindow):
             ("Dolabım", "nav_fridge", _PAGE_FRIDGE),
             ("Ürün Ekle", "nav_camera", _PAGE_ADD),
             ("Tarifler", "nav_recipes", _PAGE_RECIPES),
+            ("Alışveriş", "nav_shopping", _PAGE_SHOPPING),
             ("Özet", "nav_summary", _PAGE_SUMMARY),
             ("Ayarlar", "nav_settings", _PAGE_SETTINGS),
         )
@@ -534,6 +547,86 @@ class MainWindow(QMainWindow):
         button.setProperty("active", "true" if active else "false")
         button.style().unpolish(button)
         button.style().polish(button)
+
+    def _build_shopping_page(self) -> QWidget:
+        scroll, layout = self._scroll_page()
+        layout.addWidget(
+            self._page_banner(
+                "Alışveriş listesi",
+                "Eksikleri toplayın, aldıkça dolaba aktarın.",
+                ("basket", "potato", "lemon", "greens"),
+            )
+        )
+        self.shopping_view = ShoppingView(
+            lambda name, quantity, unit: self._add_to_shopping([(name, quantity, unit)]),
+            self._start_buying,
+            self._remove_from_shopping,
+            self._copy_shopping_list,
+        )
+        layout.addWidget(self.shopping_view)
+        layout.addStretch()
+        return scroll
+
+    def _refresh_shopping(self) -> None:
+        rows = load_shopping_list()
+        self.shopping_view.show_items(rows, suggest_finished_products())
+        label = f"  Alışveriş ({len(rows)})" if rows else "  Alışveriş"
+        self._nav_buttons[_PAGE_SHOPPING].setText(label)
+
+    def _add_to_shopping(self, items: list[tuple[str, Decimal, str]]) -> bool:
+        try:
+            add_shopping_items(items)
+        except Exception as exc:
+            QMessageBox.warning(self, "Listeye Eklenemedi", str(exc))
+            return False
+        self._refresh_shopping()
+        return True
+
+    def _remove_from_shopping(self, item: ShoppingRow) -> None:
+        remove_shopping_item(item.id)
+        if self._buying is not None and self._buying.id == item.id:
+            self._stop_buying()
+        self._refresh_shopping()
+
+    def _copy_shopping_list(self) -> None:
+        QApplication.clipboard().setText(shopping_text(load_shopping_list()))
+        self.shopping_view.btn_copy.setText("Kopyalandı")
+
+    def _start_buying(self, item: ShoppingRow) -> None:
+        """Ürün Ekle formunu listedeki ürünle açar; kayıt başarılı olunca listeden düşer."""
+        self._clear_photos()
+        self._buying = item
+        self.inp_product.setText(item.name)
+        self.inp_lot.clear()
+        if self.inp_unit.findText(item.unit) >= 0:
+            self.inp_unit.setCurrentText(item.unit)
+            self.inp_qty.setValue(float(item.quantity))
+        else:
+            self.inp_unit.setCurrentText("adet")
+            self.inp_qty.setValue(1.0)
+        self.lbl_buying.setText(
+            f"{item.name} alışveriş listesinden ekleniyor. Aldığınız miktarı ve SKT'yi girin."
+        )
+        self.buying_bar.show()
+        self._set_active_tab(_PAGE_ADD)
+
+    def _stop_buying(self) -> None:
+        self._buying = None
+        self.buying_bar.hide()
+
+    def _build_buying_bar(self) -> QFrame:
+        self.buying_bar = QFrame()
+        self.buying_bar.setObjectName("UndoBar")
+        row = QHBoxLayout(self.buying_bar)
+        row.setContentsMargins(16, 8, 8, 8)
+        self.lbl_buying = QLabel()
+        self.lbl_buying.setWordWrap(True)
+        cancel = QPushButton("Vazgeç")
+        cancel.clicked.connect(self._stop_buying)
+        row.addWidget(self.lbl_buying, stretch=1)
+        row.addWidget(cancel)
+        self.buying_bar.hide()
+        return self.buying_bar
 
     def _build_overview_page(self) -> QWidget:
         scroll, layout = self._scroll_page()
@@ -784,7 +877,13 @@ class MainWindow(QMainWindow):
     def _open_recipe(self, recipe: RankedRecipe) -> None:
         if self._snapshot is None:
             return
-        dialog = RecipeDialog(recipe, self._snapshot.stock_rows, self._snapshot.servings, self)
+        dialog = RecipeDialog(
+            recipe,
+            self._snapshot.stock_rows,
+            self._snapshot.servings,
+            self,
+            on_shop=self._add_to_shopping,
+        )
         if not dialog.exec():
             return
         confirm = CookDialog(dialog.plans, self)
@@ -968,6 +1067,7 @@ class MainWindow(QMainWindow):
         self.txt_analysis_result.setFixedHeight(130)
         photo_lay.addWidget(self.txt_analysis_result)
 
+        layout.addWidget(self._build_buying_bar())
         layout.addWidget(self._build_entry_form())
         layout.insertWidget(0, photo_card)
         layout.insertWidget(
@@ -1354,6 +1454,7 @@ class MainWindow(QMainWindow):
             self.tbl_quarantine.setItem(r_idx, 3, QTableWidgetItem(durum_tr))
             self.tbl_quarantine.setItem(r_idx, 4, QTableWidgetItem(q.redacted_preview[:90]))
 
+        self._refresh_shopping()
         self.summary_view.show_summary(snap.stock_rows, load_usage_summary(), date.today())
 
     def _run_spoiled_lot_crisis(self) -> None:
@@ -1627,6 +1728,9 @@ class MainWindow(QMainWindow):
                     unit_hint=self.inp_unit.currentText(),
                 )
             )
+        if self._buying is not None:
+            remove_shopping_item(self._buying.id)
+            self._stop_buying()
         matches = product_allergens(product, load_household_allergens())
         allergen_note = (
             f"\n\nDikkat, hanenizdeki alerjen: {', '.join(matches)}. Etiketi kontrol edin."

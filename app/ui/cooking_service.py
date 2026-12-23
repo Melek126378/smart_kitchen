@@ -41,6 +41,8 @@ class IngredientPlan:
     need_text: str
     status: str  # enough, short, missing, check
     uses: tuple[StockUse, ...]
+    to_buy: Decimal = _ZERO
+    unit: str = "adet"
 
 
 def scaled_amount(quantity: Decimal, unit: str, servings: int) -> Decimal:
@@ -102,7 +104,12 @@ def plan_cooking(
             status = "check"
         else:
             status = "short"
-        plans.append(IngredientPlan(token, need_text, status, tuple(uses)))
+        missing = _ZERO
+        if status in ("missing", "short"):
+            step = Decimal("5") if unit in ("g", "ml") else Decimal("1")
+            portions = (need * (1 - covered) / step).quantize(Decimal("1"), rounding=ROUND_UP)
+            missing = portions * step
+        plans.append(IngredientPlan(token, need_text, status, tuple(uses), missing, unit))
     return plans
 
 

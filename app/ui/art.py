@@ -88,8 +88,13 @@ FIGURES: dict[str, str] = {
 <path d="M24 14q-1-6 5-9" fill="none" stroke="#3B6D11" stroke-width="4" stroke-linecap="round"/>""",
     "potato": """
 <path d="M9 20Q15 7 29 10t13 18-15 13T8 34q-3-7 1-14z" fill="#C99A5B"/>
-<path d="M18 20q2-2 4 0M30 24q2-2 4 0M19 33q2-2 4 0" fill="none" stroke="#96692F"
- stroke-width="2.200" stroke-linecap="round"/>""",
+<circle cx="19" cy="19" r="1.600" fill="#96692F"/>
+<circle cx="32" cy="17" r="1.200" fill="#96692F"/>
+<circle cx="35" cy="29" r="1.600" fill="#96692F"/>
+<circle cx="25" cy="36" r="1.400" fill="#96692F"/>
+<circle cx="14" cy="30" r="1.200" fill="#96692F"/>
+<path d="M15 14q6-4 13-1" fill="none" stroke="#E0BA84" stroke-width="2.500"
+ stroke-linecap="round"/>""",
     "greens": """
 <path d="M21 43q2-14 3-22" fill="none" stroke="#3B6D11" stroke-width="3" stroke-linecap="round"/>
 <circle cx="16" cy="19" r="9" fill="#6E9B4B"/>
@@ -117,6 +122,17 @@ FIGURES: dict[str, str] = {
 <path d="M2 26h6M40 26h6" stroke="#C98524" stroke-width="4" stroke-linecap="round"/>
 <path d="M8 21h32v13q0 9-9 9H17q-9 0-9-9z" fill="#E9A23B"/>
 <rect x="5" y="17" width="38" height="6" rx="3" fill="#F6D9A8"/>""",
+    "basket": """
+<path d="M13 21L20 7M35 21L28 7" stroke="#854F0B" stroke-width="3" stroke-linecap="round"/>
+<circle cx="18" cy="17" r="6" fill="#D85A30"/>
+<circle cx="30" cy="16" r="6" fill="#6E9B4B"/>
+<path d="M6 21h36l-4 21H10z" fill="#E3B872"/>
+<rect x="4" y="19" width="40" height="6" rx="3" fill="#C98A4B"/>
+<path d="M17 28l1 10M24 28v10M31 28l-1 10" stroke="#C98A4B" stroke-width="2.500"
+ stroke-linecap="round"/>""",
+    "nav_shopping": """
+<path d="M7 20h34l-4 21H11zM16 20l5-12M32 20L27 8M20 27v7M28 27v7" fill="none"
+ stroke="#E6EEE8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>""",
     "nav_fridge": """
 <rect x="12" y="4" width="24" height="38" rx="4" fill="none" stroke="#E6EEE8" stroke-width="3"/>
 <path d="M12 18h24M18 10v4M18 24v7" stroke="#E6EEE8" stroke-width="3" stroke-linecap="round"/>""",
