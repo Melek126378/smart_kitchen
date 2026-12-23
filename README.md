@@ -1,13 +1,25 @@
-# Akıllı Mutfak (Smart Kitchen)
+# Akıllı Mutfak
 
 Dolabınızda ne olduğunu, neyin tarihinin yaklaştığını ve bugün ne pişirebileceğinizi gösteren masaüstü uygulaması. Python, PySide6 ve SQLite ile yazıldı; verileriniz kendi bilgisayarınızda kalır.
 
+![Dolabım ekranı](docs/images/dolabim.png)
+
 ## Neler yapar?
-- **Dolabım:** Ürünleri son tüketim tarihine göre sıralar, yaklaşanları renkle uyarır. Ürünü tek tıkla "Tüket" veya "Bozuldu" olarak düşersiniz.
-- **Ürün Ekle:** Elle girin ya da etiket fotoğrafından barkod, son tüketim tarihi ve miktarı okutun.
-- **Tarifler:** Dolaptaki malzemelere uyan tarifleri ve eksikleri gösterir.
-- **Alerjenler:** Ayarlar'da seçtiğiniz alerjenleri içeren tarifleri eler.
-- **Değişmez kayıt defteri:** Hareketler silinmez; her kayıt bir öncekine hash ile bağlıdır.
+
+- **Dolabım:** Ürünleri son tüketim tarihine göre sıralar, yaklaşanları renkle uyarır. Buzdolabı çiziminin rafları gerçek ürünlerinize göre dolar.
+- **Etiket okuma:** Fotoğraftan barkodu, son tüketim tarihini ve net miktarı okur. Noktalı baskıda emin olamazsa tahmin etmez, size sorar.
+- **Tarifler:** Dolaba uyan tarifleri önerir, miktarı kişi sayısına göre hesaplar. "Pişirdim" deyince onayınızla stoktan düşer.
+- **Alışveriş listesi:** Tarifteki eksikleri ve biten ürünleri toplar, aldıklarınızı dolaba aktarır.
+- **Özet:** Neyi kullandığınızı, neyin bozulduğunu ve önce ne tüketmeniz gerektiğini gösterir.
+- **Alerjenler:** 14 hazır alerjenden seçin veya kendinizinkini ekleyin; tarifler elenir, ürünlerde uyarı çıkar.
+
+| Tarif | Alışveriş |
+|---|---|
+| ![Tarif ekranı](docs/images/tarif.png) | ![Alışveriş listesi](docs/images/alisveris.png) |
+
+| Tarifler | Özet |
+|---|---|
+| ![Tarif önerileri](docs/images/tarifler.png) | ![Özet ekranı](docs/images/ozet.png) |
 
 ## Kurulum (Windows, Python 3.11 veya üstü)
 
@@ -17,7 +29,7 @@ py -m venv .venv
 pip install -r requirements.txt opencv-python pytesseract pyzbar
 ```
 
-Etiket okuma için ayrıca [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) kurulu olmalıdır. Türkçe harflerin doğru okunması için Türkçe dil verisini (`tur`) de ekleyin. Tesseract olmadan uygulama çalışır, ürünleri elle girersiniz.
+Etiket okuma için ayrıca [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) gerekir. Türkçe harflerin doğru okunması için Türkçe dil verisini (`tur`) de kurun. Tesseract olmadan uygulama çalışır, ürünleri elle girersiniz.
 
 ## Çalıştırma
 
@@ -26,6 +38,17 @@ py -m app.main
 ```
 
 Veritabanı ilk açılışta proje klasöründe `smart_kitchen.db` adıyla oluşur. Yedek almak için bu dosyayı kopyalamanız yeterlidir.
+
+## Nasıl çalışıyor?
+
+Her ekleme, tüketim ve düzeltme silinmeyen bir kayıt defterine yazılır; her kayıt bir öncekine hash ile bağlıdır. Dolapta gördüğünüz miktarlar bu defterden hesaplanır, bu yüzden "Geri Al" ve "Düzelt" geçmişi silmeden çalışır.
+
+| Klasör | İçerik |
+|---|---|
+| `app/ledger` | Kayıt defteri ve hash zinciri |
+| `app/ingest` | Etiket, barkod okuma ve girdi güvenliği |
+| `app/recipes`, `app/safety` | Tarifler, sıralama ve alerjen kontrolü |
+| `app/ui` | Ekranlar, çizimler ve ekran servisleri |
 
 ## Geliştirme
 
@@ -36,11 +59,15 @@ python -m mypy --namespace-packages --explicit-package-bases app
 python -m pytest -q
 ```
 
-## Dikkat
-- Okunan son tüketim tarihini kaydetmeden önce etiketle karşılaştırın.
-- Alerjen süzgeci yalnızca tarifin temel malzemelerine bakar. Paketli ürünlerdeki katkı ve eser miktarları etiketten kontrol edin.
+Bu sayfadaki görüntüler örnek verilerle üretilir: `python -m scripts.make_screenshots`
 
-Bilinen sınırlar ve sıradaki işler için [PROJECT_PLAN.md](PROJECT_PLAN.md) dosyasına bakın.
+## Dikkat
+
+- Okunan son tüketim tarihini kaydetmeden önce etiketle karşılaştırın.
+- Alerjen kontrolü ürün adına ve tarifin temel malzemelerine bakar. Paketli ürünlerdeki katkı ve eser miktarları etiketten kontrol edin.
+
+Bilinen sınırlar ve sıradaki işler [PROJECT_PLAN.md](PROJECT_PLAN.md) dosyasında.
 
 ## Lisans
-MIT, ayrıntılar [LICENSE](LICENSE) dosyasında.
+
+MIT, ayrıntılar [LICENSE](LICENSE) dosyasında. Uygulamadaki çizimler bu proje için hazırlandı.
