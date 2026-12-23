@@ -20,8 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 ocr = [
-    "easyocr>=1.7",
     "opencv-python>=4.9",
+    "pytesseract>=0.3.10",
+    "pyzbar>=0.1.9",
 ]
 postgres = [
     "psycopg[binary]>=3.1",

@@ -1,22 +1,21 @@
-﻿# Smart Kitchen — Proje Planı ve Güncel Durum (2026-12-22)
+# Akıllı Mutfak: Proje Planı (2026-12-23)
 
-## Tamamlanan Adımlar
-- **Stok defteri kayıt akışı (`app/ui/stock_entry_service.py`):** Geçersiz `default_unit` argümanı kaldırıldı, yeni `Product` kayıtları için deterministik `sku` üretimi eklendi ve `if product is None:` kapsamındaki `slug` girinti/kapsam hatası giderildi.
-- **Doğrudan servis doğrulaması:** `add_stock_entry` çağrısı `ledger_id = 1` üretiyor.
-- **Birim testleri (`tests/unit/test_stock_catalog_persistence.py`):** Defter kaydı ve `barcode_catalog.json` okuma/yazma gidiş-dönüş testleri eklendi; `mypy` için `MonkeyPatch` tip açıklaması tamamlandı.
-- **Kalite kapısı:** `mypy` (44 dosya) hatasız, `pytest` (29/29) başarılı.
+## Tamamlananlar
+- **Kayıt defteri:** Aynı ürünün ikinci kaydı kaybolmuyor, hash zinciri veritabanından okunduktan sonra da doğrulanıyor, demo senaryosu gerçek stoğu değiştirmiyor.
+- **Stok:** Tüket ve Bozuldu işlemleri, birim seçimi, aynı partide g/kg ve ml/l dönüşümü, eksi stok engeli.
+- **Etiket okuma:** SKT etikete göre seçiliyor, noktalı baskı çoğunluk oyuyla okunuyor, net miktar ve EAN-13 kontrol hanesi doğrulanıyor.
+- **Tarifler:** 18 yerleşik tarif dolaptaki malzemelere göre sıralanıyor, tarihi geçen ürün kullanılmıyor.
+- **Alerjenler:** Ayarlar'dan 14 alerjen seçilebiliyor, içeriği bilinmeyen malzeme güvenli sayılmıyor.
+- **Arayüz:** Dolabım açılış ekranı, tarif kartları, Ürün Ekle akışı, açık tema.
 
-## Son Commit'ler
-- `c44e2c1` — `fix(ui): add lot fallback, catalog persistence, and datetime imports`
-- `e7d1c01` — `fix(stock): remove invalid default_unit kwarg from Product constructor`
-- `d1b3caf` — `fix(stock): generate deterministic sku for new Product records`
-- `cda8bf4` — `fix(stock): repair indentation in stock_entry_service.py`
-- `7de70c6` — `style(stock): remove redundant utf-8 arg in encode`
-- `c730109` — `test(stock): add unit tests for ledger entry and barcode catalog persistence`
-- `61f0933` — `test(stock): add MonkeyPatch type annotation for mypy`
+## Bilinen sınırlar
+- Tariflerde miktar hesabı yok; yalnızca malzemenin dolapta olup olmadığına bakılır.
+- Alerjen süzgeci etiketteki katkı ve eser miktarları bilmez.
+- Çok silik baskılarda parti kodu ve SKT elle girilmelidir.
+- Etiket okuma sırasında pencere kısa süre yanıt vermez.
 
-## Devam Eden / Sıradaki İşler
-1. **Stoktan düşme / silme aksiyonu:** Append-only defter bütünlüğünü koruyarak seçili ürünü `consume`/`spoilage` hareketiyle düşen `remove_stock_entry` aksiyonunu `main_window.py` arayüzüne bağlamak.
-2. **Dolaptaki Güncel Stok görünümü:** Pencere yüksekliğini ve stok tablosunun minimum yüksekliğini/kaydırmasını satırlar kesilmeyecek şekilde ayarlamak.
-3. **Dot-matrix SKT kontrolü:** Nokta-matris `STT` baskısı OCR'da yakalanmadığında kayıt öncesi tarih alanını (`24.03.2027`) manuel doğrulamak.
-4. **Canlı katalog teyidi:** Arayüzden **Deftere Ekle** sonrası `data/barcode_catalog.json` içinde `8682214709058` kaydının oluştuğunu ve `git status -s` ile repoya istenmeyen dosya girmediğini kontrol etmek.
+## Sıradaki işler
+1. **Migration'lar:** `households`, `products`, `product_variants`, `allergen_catalog`, `drug_food_rules` ve `lot_lineages` tabloları hiçbir migration'da yok. SQLite'ta uygulama tabloları açılışta kendisi oluşturur; PostgreSQL'e geçmeden önce eklenmeli.
+2. **Etiket okumayı arka plana almak:** Pencerenin donmaması için ayrı iş parçacığı.
+3. **Bağlanmamış modüller:** Ollama planlayıcı, tarif geçmişi, raf ömrü ve shrinkflation ya arayüze bağlanmalı ya da kaldırılmalı.
+4. **Hash kapsamı:** Son tüketim tarihi ve not alanı henüz hash'e dahil değil.
