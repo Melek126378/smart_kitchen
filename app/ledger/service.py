@@ -1,8 +1,8 @@
 ﻿import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime
-from decimal import Decimal
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.db.models.ledger import CurrentStockProjection, StockLedger
 
 GENESIS_HASH = "0" * 64
+_QTY_STEP = Decimal("0.001")  # delta_qty sütunu Numeric(12, 3)
 
 
 class LedgerIntegrityError(RuntimeError):
@@ -43,6 +44,17 @@ def build_idempotency_key(payload: dict[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _normalize_qty(value: Decimal) -> Decimal:
+    return Decimal(str(value)).quantize(_QTY_STEP, rounding=ROUND_HALF_UP)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """SQLite saat dilimini saklamaz; dilimsiz değerler UTC kabul edilir."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def compute_entry_hash(
     *,
     household_id: int,
@@ -63,7 +75,7 @@ def compute_entry_hash(
             "event_type": event_type,
             "delta_qty": format(delta_qty, "f"),
             "unit": unit,
-            "occurred_at": occurred_at.isoformat(),
+            "occurred_at": _as_utc(occurred_at).isoformat(),
             "idempotency_key": idempotency_key,
             "prev_hash": prev_hash,
         },
@@ -80,6 +92,7 @@ def append_ledger_entry(session: Session, data: LedgerAppendInput) -> StockLedge
     if existing is not None:
         return existing
 
+    delta_qty = _normalize_qty(data.delta_qty)
     last_entry = session.scalar(select(StockLedger).order_by(StockLedger.id.desc()).limit(1))
     prev_hash = last_entry.entry_hash if last_entry is not None else GENESIS_HASH
 
@@ -88,7 +101,7 @@ def append_ledger_entry(session: Session, data: LedgerAppendInput) -> StockLedge
         product_id=data.product_id,
         lot_code=data.lot_code,
         event_type=data.event_type,
-        delta_qty=data.delta_qty,
+        delta_qty=delta_qty,
         unit=data.unit,
         occurred_at=data.occurred_at,
         idempotency_key=data.idempotency_key,
@@ -100,7 +113,7 @@ def append_ledger_entry(session: Session, data: LedgerAppendInput) -> StockLedge
         product_id=data.product_id,
         lot_code=data.lot_code,
         event_type=data.event_type,
-        delta_qty=data.delta_qty,
+        delta_qty=delta_qty,
         unit=data.unit,
         occurred_at=data.occurred_at,
         expires_at=data.expires_at,
@@ -122,18 +135,24 @@ def verify_ledger_chain(session: Session) -> bool:
     for entry in entries:
         if entry.prev_hash != expected_prev:
             raise LedgerIntegrityError(f"prev_hash uyuşmazlığı: ledger_id={entry.id}")
-        recomputed = compute_entry_hash(
-            household_id=entry.household_id,
-            product_id=entry.product_id,
-            lot_code=entry.lot_code,
-            event_type=entry.event_type,
-            delta_qty=Decimal(str(entry.delta_qty)),
-            unit=entry.unit,
-            occurred_at=entry.occurred_at,
-            idempotency_key=entry.idempotency_key,
-            prev_hash=entry.prev_hash,
-        )
-        if recomputed != entry.entry_hash:
+        qty = _normalize_qty(entry.delta_qty)
+        # Eski kayıtlar miktarı "1.000" yerine formdan geldiği gibi ("1.0") hash'liyordu.
+        legacy_qty = Decimal(str(float(qty)))
+        valid_hashes = {
+            compute_entry_hash(
+                household_id=entry.household_id,
+                product_id=entry.product_id,
+                lot_code=entry.lot_code,
+                event_type=entry.event_type,
+                delta_qty=candidate,
+                unit=entry.unit,
+                occurred_at=entry.occurred_at,
+                idempotency_key=entry.idempotency_key,
+                prev_hash=entry.prev_hash,
+            )
+            for candidate in (qty, legacy_qty)
+        }
+        if entry.entry_hash not in valid_hashes:
             raise LedgerIntegrityError(f"entry_hash bozulmuş: ledger_id={entry.id}")
         expected_prev = entry.entry_hash
 
@@ -147,13 +166,14 @@ def rebuild_all_projections(session: Session) -> int:
     state: dict[tuple[int, int, str], _StockState] = {}
     for entry in entries:
         lot_key = entry.lot_code or ""
+        expires_at = _as_utc(entry.expires_at) if entry.expires_at is not None else None
         key = (entry.household_id, entry.product_id, lot_key)
         current = state.get(key)
         if current is None:
             current = _StockState(
                 quantity=Decimal("0"),
                 unit=entry.unit,
-                nearest_expiry=entry.expires_at,
+                nearest_expiry=expires_at,
                 last_ledger_id=entry.id,
             )
             state[key] = current
@@ -162,9 +182,9 @@ def rebuild_all_projections(session: Session) -> int:
         current.unit = entry.unit
         current.last_ledger_id = entry.id
 
-        if entry.expires_at is not None:
-            if current.nearest_expiry is None or entry.expires_at < current.nearest_expiry:
-                current.nearest_expiry = entry.expires_at
+        if expires_at is not None:
+            if current.nearest_expiry is None or expires_at < current.nearest_expiry:
+                current.nearest_expiry = expires_at
 
     count = 0
     for (household_id, product_id, lot_key), info in state.items():

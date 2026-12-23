@@ -1,5 +1,6 @@
 import hashlib
 import re
+import uuid
 from datetime import UTC, datetime, time
 from decimal import Decimal
 
@@ -23,9 +24,13 @@ def add_stock_entry(
     expires_on_iso: str,
     unit: str = "adet",
     household_id: int = 1,
+    request_id: str | None = None,
     session: Session | None = None,
 ) -> int:
-    """Ürün, parti kodu, miktar ve SKT bilgisini ledger'a yeni kayıt olarak yazar."""
+    """Ürün, parti kodu, miktar ve SKT bilgisini ledger'a yeni kayıt olarak yazar.
+
+    Her çağrı ayrı bir kayıttır; aynı request_id ile tekrar denemek ikinci kayıt açmaz.
+    """
     clean_name = product_name.strip()
     clean_lot = lot_code.strip()
     if not clean_name:
@@ -59,6 +64,7 @@ def add_stock_entry(
 
         payload: dict[str, object] = {
             "source": "ui_form",
+            "request_id": request_id or uuid.uuid4().hex,
             "product": clean_name,
             "lot": clean_lot,
             "qty": str(quantity),

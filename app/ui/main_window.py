@@ -643,7 +643,7 @@ class MainWindow(QMainWindow):
         self._snapshot = snap
         self.lbl_household.setText(f"Hane: {snap.household_name}")
 
-        pending_q = sum(1 for q in snap.quarantine_rows if q.status == "pending")
+        pending_q = sum(1 for q in snap.quarantine_rows if q.status == "quarantined")
         self._set_kpi(
             self.kpi_stock,
             str(len(snap.stock_rows)),
@@ -686,7 +686,11 @@ class MainWindow(QMainWindow):
 
         self.tbl_quarantine.setRowCount(len(snap.quarantine_rows))
         for r_idx, q in enumerate(snap.quarantine_rows):
-            status_map = {"pending": "Bekliyor", "approved": "Onaylandı", "rejected": "Reddedildi"}
+            status_map = {
+                "quarantined": "Bekliyor",
+                "approved": "Onaylandı",
+                "rejected": "Reddedildi",
+            }
             durum_tr = status_map.get(
                 q.status, q.status
             )

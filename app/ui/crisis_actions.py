@@ -61,6 +61,7 @@ def trigger_spoiled_lot_crisis(
     child_lot_code: str = "L-SAUCE-02",
     session: Session | None = None,
 ) -> CrisisReport:
+    """Bozuk parti senaryosunu geçici işlemde çalıştırır; gerçek deftere kayıt bırakmaz."""
     owns = session is None
     db = session or SessionLocal()
     try:
@@ -96,16 +97,19 @@ def trigger_spoiled_lot_crisis(
             ),
         )
         impacted = get_impacted_lots(db, household_id=hh.id, root_lot_code=root_lot_code)
-        db.commit()
         return CrisisReport(
             scenario="spoiled_lot",
-            summary=f"{root_lot_code} bozuldu; etkilenen alt parti sayısı: {len(impacted)}",
+            summary=(
+                f"{root_lot_code} bozuldu; etkilenen alt parti sayısı: {len(impacted)} "
+                "(simülasyon, stok değişmedi)"
+            ),
             impacted_lots=impacted,
             quarantine_id=None,
             outage=None,
         )
     finally:
         if owns:
+            db.rollback()
             db.close()
 
 

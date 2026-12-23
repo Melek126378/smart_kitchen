@@ -57,3 +57,29 @@ def test_persisted_catalog_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert "8682214709058" in loaded
     assert loaded["8682214709058"].product_name == "Mis Çikolatalı Hazır Puding"
     assert loaded["8682214709058"].category == "Tatlı & Sütlü"
+
+def _add_same_milk(session: Session, request_id: str | None = None) -> int:
+    return add_stock_entry(
+        product_name="Günlük Süt",
+        lot_code="L-01",
+        quantity=Decimal("1.0"),
+        expires_on_iso="2027-03-24",
+        request_id=request_id,
+        session=session,
+    )
+
+
+def test_identical_entries_create_separate_ledger_records() -> None:
+    session = _make_session()
+    try:
+        assert _add_same_milk(session) != _add_same_milk(session)
+    finally:
+        session.close()
+
+
+def test_same_request_id_is_idempotent() -> None:
+    session = _make_session()
+    try:
+        assert _add_same_milk(session, "req-1") == _add_same_milk(session, "req-1")
+    finally:
+        session.close()
