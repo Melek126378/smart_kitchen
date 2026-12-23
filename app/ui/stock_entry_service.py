@@ -87,3 +87,61 @@ def add_stock_entry(
     finally:
         if owns_session:
             db.close()
+
+def remove_stock_entry(
+    *,
+    product_name: str,
+    lot_code: str | None = None,
+    quantity: Decimal | None = None,
+    reason: str = "consume",
+    session: Session | None = None,
+) -> int:
+    """Append a negative/consumption ledger movement so the item drops from active stock."""
+    owns_session = session is None
+    db = SessionLocal() if session is None else session
+    try:
+        clean_name = product_name.strip()
+        if not clean_name:
+            raise ValueError("Ürün adı boş olamaz.")
+        household = db.scalar(select(Household).order_by(Household.id.asc()))
+        if household is None:
+            raise ValueError("Aktif hane bulunamadı.")
+        product = db.scalar(select(Product).where(Product.name == clean_name))
+        if product is None:
+            raise ValueError(f"Ürün bulunamadı: {clean_name}")
+
+        clean_lot = (lot_code or "").strip() or None
+        qty = quantity if quantity is not None else Decimal("1")
+        delta = -abs(qty)
+        event_type = "spoilage" if reason == "spoilage" else "consume"
+        now_utc = datetime.now(UTC)
+        payload = {
+            "op": "remove_stock",
+            "product_id": product.id,
+            "lot": clean_lot or "",
+            "qty": str(delta),
+            "ts": now_utc.isoformat(),
+        }
+        entry_input = LedgerAppendInput(
+            household_id=household.id,
+            product_id=product.id,
+            event_type=event_type,
+            delta_qty=delta,
+            unit=product.base_unit or "g",
+            occurred_at=now_utc,
+            idempotency_key=build_idempotency_key(payload),
+            lot_code=clean_lot,
+            expires_at=None,
+            note="ui_stock_remove",
+        )
+        entry = append_ledger_entry(db, entry_input)
+        if owns_session:
+            db.commit()
+        return entry.id
+    except Exception:
+        if owns_session:
+            db.rollback()
+        raise
+    finally:
+        if owns_session:
+            db.close()

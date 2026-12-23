@@ -675,6 +675,8 @@ class MainWindow(QMainWindow):
             f"{outage_hours} saatlik kesintide {snap.outage.total_at_risk_items} ürün riskli."
         )
 
+        self.tbl_stock.setMinimumHeight(260)
+        self.tbl_stock.verticalHeader().setDefaultSectionSize(34)
         self.tbl_stock.setRowCount(len(snap.stock_rows))
         for r_idx, (pid, lot, qty, exp) in enumerate(snap.stock_rows):
             self.tbl_stock.setItem(r_idx, 0, QTableWidgetItem(f"Ürün #{pid}"))
