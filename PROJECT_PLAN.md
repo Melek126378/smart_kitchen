@@ -9,6 +9,7 @@
 - **Günlük menü:** Üç öğün, malzemeyi öğünler arasında paylaştırır; pişirilen öğün işaretlenir.
 - **Alışveriş listesi:** Tarifteki eksikler, biten ürünler ve listeden dolaba aktarma.
 - **Harcama:** Alışlara isteğe bağlı fiyat, aylık toplam, son altı ayın karşılaştırması ve sonradan fiyat girme.
+- **Örnek veri:** Ayrı deneme dolabına 100 ürün ekleyen betik.
 - **Alerjenler:** 14 hazır alerjen, kullanıcının eklediği alerjenler ve ürün kartı uyarıları.
 - **Özet:** Son 30 günde kullanılan ve bozulanlar, önce tüketilecekler, kesintide soğuk kalması gerekenler.
 

@@ -48,7 +48,7 @@ INGREDIENTS: dict[str, Ingredient] = {
     "rice": _ing("pirinç", "pirinc"),
     "bulgur": _ing("bulgur", "bulgur", allergens=("gluten",)),
     "pasta": _ing(
-        "makarna", "makarna", "spagetti", "eriste", allergens=("gluten", "eggs")
+        "makarna", "makarna", "spagetti", "eriste", "eristesi", allergens=("gluten", "eggs")
     ),
     "flour": _ing("un", "un", "bugday unu", allergens=("gluten",)),
     "bread": _ing("ekmek", "ekmek", "ekmegi", allergens=("gluten",)),
@@ -91,13 +91,13 @@ _COLD_TOKENS = frozenset(
 _STANDARD_SYNONYMS: dict[str, str] = {
     word: code
     for code, words in {
-        "gluten": "gluten bugday arpa cavdar",
+        "gluten": "gluten bugday cavdar",
         "milk": "sut laktoz kazein",
         "eggs": "yumurta",
         "peanuts": "fistik yerfistigi",
         "nuts": "findik ceviz badem kaju",
         "soy": "soya",
-        "fish": "balik",
+        "fish": "balik baligi",
         "crustaceans": "karides yengec istakoz",
         "molluscs": "midye kalamar ahtapot",
         "sesame": "susam tahin",
@@ -108,6 +108,24 @@ _STANDARD_SYNONYMS: dict[str, str] = {
     }.items()
     for word in words.split()
 } | {"yer fistigi": "peanuts", "antep fistigi": "nuts", "aci bakla": "lupin"}
+# "arpa" bilerek yok: arpacık soğanla karışır.
+
+# Tarif malzemesi olmayan ama adından alerjeni belli ürünler
+_NAME_HINTS: dict[str, str] = {
+    word: code
+    for code, words in {
+        "milk": "ayran kefir yogurt peynir kaymak dondurma sutlac puding",
+        "eggs": "mayonez",
+        "gluten": "yulaf irmik galeta kraker biskuvi ekmek lavas yufka simit eriste makarna",
+    }.items()
+    for word in words.split()
+}
+_COLD_WORDS = frozenset(
+    "ayran kefir kaymak kofte koftesi kusbasi sucuk sucugu salam sosis pastirma hindi "
+    "dondurulmus dondurma".split()
+)
+# Adı bir malzemeyi andıran ama onun yerine kullanılamayan ürünler
+_NOT_INGREDIENTS = ("pul biber", "toz biber", "taze fasulye", "ton baligi", "balik yagi")
 
 # Hazır ürünler malzeme sayılmaz: "Domates Çorbası" domates değildir.
 _READY_MADE = frozenset(
@@ -116,11 +134,12 @@ _READY_MADE = frozenset(
 )
 
 _ALIASES: list[tuple[tuple[str, ...], str]] = sorted(
-    (
+    [
         (tuple(alias.split()), token)
         for token, item in INGREDIENTS.items()
         for alias in item.aliases
-    ),
+    ]
+    + [(tuple(phrase.split()), "") for phrase in _NOT_INGREDIENTS],
     key=lambda pair: -len(pair[0]),
 )
 
@@ -139,7 +158,8 @@ def tokens_for_product(product_name: str) -> set[str]:
     while index < len(words):
         for alias, token in _ALIASES:
             if tuple(words[index : index + len(alias)]) == alias:
-                found.add(token)
+                if token:
+                    found.add(token)
                 index += len(alias)
                 break
         else:
@@ -182,16 +202,26 @@ def tokens_with_allergen(code: str) -> set[str]:
     }
 
 
+def _named_allergens(product_name: str) -> set[str]:
+    """Tarif malzemesi olmayan ürünler için: "Yer Fıstığı" -> peanuts, "Fındık Ezmesi" -> nuts."""
+    text = fold_tr(product_name).replace("sut misir", "misir").replace("hindistan cevizi", "")
+    hints = _STANDARD_SYNONYMS | _NAME_HINTS
+    return {code for word, code in hints.items() if _mentions(text, word)}
+
+
 def product_allergens(product_name: str, household_allergens: list[str]) -> tuple[str, ...]:
     """Ürün adından anlaşılan hane alerjenleri. Etiketteki içeriği bilmez."""
     tokens = tokens_for_product(product_name)
+    named = _named_allergens(product_name)
     return tuple(
         allergen_label(code)
         for code in household_allergens
         if tokens & tokens_with_allergen(code)
+        or code in named
         or (code not in ALLERGENS_TR and _mentions(product_name, code))
     )
 
 
 def needs_cold(product_name: str) -> bool:
-    return bool(tokens_for_product(product_name) & _COLD_TOKENS)
+    words = set(re.findall(r"[a-z0-9]+", fold_tr(product_name)))
+    return bool(tokens_for_product(product_name) & _COLD_TOKENS or words & _COLD_WORDS)

@@ -46,6 +46,14 @@ py -m app.main
 
 Veritabanı ilk açılışta proje klasöründe `smart_kitchen.db` adıyla oluşur. Yedek almak için bu dosyayı kopyalamanız yeterlidir.
 
+### Dolu bir dolapla deneme
+
+```powershell
+python -m scripts.seed_products --ac
+```
+
+100 örnek ürünü ayrı bir `deneme_mutfak.db` dosyasına ekler ve uygulamayı onunla açar; kendi dolabınız değişmez. Fiyatlar örnektir.
+
 ## Nasıl çalışıyor?
 
 Her ekleme, tüketim ve düzeltme silinmeyen bir kayıt defterine yazılır; her kayıt bir öncekine hash ile bağlıdır. Dolapta gördüğünüz miktarlar bu defterden hesaplanır, bu yüzden "Geri Al" ve "Düzelt" geçmişi silmeden çalışır.

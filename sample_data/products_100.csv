@@ -1,0 +1,101 @@
+urun,miktar,birim,skt_kac_gun_sonra,kac_gun_once_alindi,fiyat_tl,kategori
+Günlük Süt,2,l,4,2,79.90,Süt Ürünleri
+Laktozsuz Süt,1,l,12,3,52.50,Süt Ürünleri
+Süzme Yoğurt,900,g,9,4,118.00,Süt Ürünleri
+Ev Yoğurdu,1,kg,6,3,94.50,Süt Ürünleri
+Beyaz Peynir,500,g,28,6,219.00,Süt Ürünleri
+Kaşar Peyniri,400,g,35,8,245.00,Süt Ürünleri
+Lor Peyniri,300,g,5,2,68.00,Süt Ürünleri
+Tulum Peyniri,250,g,48,12,189.00,Süt Ürünleri
+Tereyağı,500,g,75,15,329.00,Süt Ürünleri
+Sıvı Krema,200,ml,14,5,48.90,Süt Ürünleri
+Ayran,1,l,7,2,44.00,İçecek
+Kefir,1,l,11,3,69.90,Süt Ürünleri
+Yumurta,15,adet,19,4,112.50,Kahvaltılık
+Köy Yumurtası,10,adet,13,3,95.00,Kahvaltılık
+Siyah Zeytin,500,g,120,20,159.00,Kahvaltılık
+Yeşil Zeytin,400,g,110,20,139.00,Kahvaltılık
+Süzme Bal,850,g,540,95,420.00,Kahvaltılık
+Çilek Reçeli,380,g,300,60,89.90,Kahvaltılık
+Kayısı Reçeli,380,g,310,60,84.90,Kahvaltılık
+Tahin,300,g,260,70,129.00,Kahvaltılık
+Üzüm Pekmezi,700,g,400,70,175.00,Kahvaltılık
+Fındık Ezmesi,350,g,210,40,169.00,Kahvaltılık
+Domates,1.5,kg,4,2,67.50,Sebze
+Salatalık,1,kg,5,2,42.00,Sebze
+Sivri Biber,500,g,6,3,39.90,Sebze
+Kapya Biber,750,g,7,3,64.00,Sebze
+Kuru Soğan,3,kg,32,9,59.70,Sebze
+Patates,4,kg,27,9,87.60,Sebze
+Sarımsak,250,g,45,12,62.00,Sebze
+Havuç,1,kg,16,5,29.90,Sebze
+Patlıcan,1,kg,3,3,49.90,Sebze
+Kabak,1,kg,4,3,38.50,Sebze
+Ispanak,750,g,2,2,44.90,Sebze
+Brokoli,600,g,3,3,57.00,Sebze
+Karnabahar,1,adet,8,4,48.00,Sebze
+Pırasa,1,kg,9,4,41.00,Sebze
+Marul,1,adet,2,2,29.50,Sebze
+Maydanoz,1,demet,3,2,12.50,Sebze
+Taze Fasulye,500,g,3,3,74.00,Sebze
+Mantar,400,g,-1,5,59.00,Sebze
+Limon,1,kg,21,6,45.00,Meyve
+Elma,2,kg,24,6,79.80,Meyve
+Portakal,2,kg,18,5,69.80,Meyve
+Mandalina,1.5,kg,10,4,59.90,Meyve
+Muz,1,kg,3,3,89.90,Meyve
+Armut,1,kg,9,4,64.90,Meyve
+Nar,1,kg,15,5,54.90,Meyve
+Kivi,500,g,12,4,59.50,Meyve
+Ayva,1,kg,22,6,49.90,Meyve
+Avokado,2,adet,-2,7,79.80,Meyve
+Tavuk Göğsü,1,kg,3,1,189.90,Et ve Balık
+Tavuk But,1.2,kg,2,1,149.90,Et ve Balık
+Dana Kıyma,750,g,2,1,412.00,Et ve Balık
+Dana Kuşbaşı,500,g,3,1,335.00,Et ve Balık
+Dondurulmuş Köfte,600,g,95,25,239.00,Et ve Balık
+Dana Sucuk,300,g,58,14,275.00,Et ve Balık
+Hindi Füme,200,g,17,6,96.00,Et ve Balık
+Somon Fileto,400,g,1,1,359.00,Et ve Balık
+Dondurulmuş Hamsi,1,kg,130,30,179.00,Et ve Balık
+Konserve Ton Balığı,320,g,700,90,146.00,Et ve Balık
+Osmancık Pirinç,2,kg,420,65,159.80,Bakliyat
+Basmati Pirinç,1,kg,480,35,129.00,Bakliyat
+Pilavlık Bulgur,2,kg,390,65,89.80,Bakliyat
+Köftelik Bulgur,1,kg,380,95,46.90,Bakliyat
+Kırmızı Mercimek,1.5,kg,450,65,104.70,Bakliyat
+Yeşil Mercimek,1,kg,440,95,79.90,Bakliyat
+Nohut,1.5,kg,460,95,119.70,Bakliyat
+Kuru Fasulye,1.5,kg,455,125,134.70,Bakliyat
+Barbunya,1,kg,430,125,109.00,Bakliyat
+Yulaf Ezmesi,500,g,250,35,54.90,Bakliyat
+Spagetti Makarna,500,g,600,35,32.90,Bakliyat
+Burgu Makarna,1,kg,620,65,59.80,Bakliyat
+Ev Eriştesi,500,g,220,65,74.90,Bakliyat
+Buğday Unu,2,kg,180,35,67.80,Temel Gıda
+Mısır Unu,1,kg,160,65,44.90,Temel Gıda
+Galeta Unu,250,g,150,65,29.90,Temel Gıda
+Toz Şeker,3,kg,900,95,134.70,Temel Gıda
+İyotlu Tuz,750,g,1000,125,19.90,Temel Gıda
+Ayçiçek Yağı,3,l,340,65,289.00,Temel Gıda
+Zeytinyağı,1,l,410,95,365.00,Temel Gıda
+Domates Salçası,830,g,330,65,112.00,Temel Gıda
+Biber Salçası,700,g,320,95,128.00,Temel Gıda
+Üzüm Sirkesi,1,l,800,125,49.90,Temel Gıda
+Tatlı Ketçap,600,g,280,35,79.90,Sos
+Mayonez,500,g,190,35,92.00,Sos
+Hardal,250,g,240,65,58.00,Sos
+Nar Ekşisi,330,ml,500,95,98.00,Sos
+Soya Sosu,250,ml,520,125,76.00,Sos
+Karabiber,100,g,640,125,64.90,Baharat
+Pul Biber,150,g,360,95,59.90,Baharat
+Kuru Nane,50,g,350,95,34.90,Baharat
+Kimyon,75,g,610,125,42.90,Baharat
+Siyah Çay,1,kg,560,65,239.00,İçecek
+Türk Kahvesi,250,g,140,35,169.00,İçecek
+Maden Suyu,6,adet,300,35,59.40,İçecek
+Tam Buğday Ekmeği,1,adet,2,1,32.50,Fırın
+Lavaş Ekmek,6,adet,5,2,45.00,Fırın
+Ceviz İçi,250,g,130,35,198.00,Kuruyemiş
+Yer Fıstığı,300,g,115,35,86.00,Kuruyemiş
+Kuru Üzüm,400,g,270,65,99.00,Kuruyemiş

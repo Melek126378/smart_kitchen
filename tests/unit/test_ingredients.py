@@ -51,6 +51,11 @@ def _add(session: Session, name: str, days: int = 60) -> None:
         ("Domates Çorbası", set()),
         ("Mis Çikolatalı Hazır Puding", set()),
         ("Sütlü Nescafe", set()),
+        ("Pul Biber", set()),
+        ("Taze Fasulye", set()),
+        ("Konserve Ton Balığı", set()),
+        ("Kuru Fasulye", {"beans"}),
+        ("Kapya Biber", {"pepper"}),
     ],
 )
 def test_product_names_map_to_ingredients(name: str, expected: set[str]) -> None:
@@ -120,4 +125,16 @@ def test_product_name_warnings_and_synonyms() -> None:
     assert standard_allergen_for("Yer Fıstığı") == "peanuts"
     assert standard_allergen_for("Süt ürünleri") == "milk"
     assert standard_allergen_for("çilek") is None
+    for name, code in (
+        ("Yer Fıstığı", "peanuts"),
+        ("Fındık Ezmesi", "nuts"),
+        ("Ayran", "milk"),
+        ("Mayonez", "eggs"),
+        ("Galeta Unu", "gluten"),
+        ("Konserve Ton Balığı", "fish"),
+    ):
+        assert product_allergens(name, [code]) == (ALLERGENS_TR[code],), name
+    assert product_allergens("Süt Mısır", ["milk"]) == ()
+    assert product_allergens("Hindistan Cevizi", ["nuts"]) == ()
+    assert needs_cold("Dondurulmuş Köfte") and not needs_cold("Köftelik Bulgur")
     assert needs_cold("Günlük Süt") and not needs_cold("Yayla Osmancık Pirinç")

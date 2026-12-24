@@ -1,5 +1,6 @@
 """Uygulamaya özgü mutfak çizimleri. Hepsi projede SVG olarak tutulur, dışarıdan resim alınmaz."""
 
+import re
 from functools import cache
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
@@ -7,7 +8,7 @@ from PySide6.QtGui import QIcon, QPainter, QPaintEvent, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from app.core.ingredients import tokens_for_product
+from app.core.ingredients import fold_tr, tokens_for_product
 
 # Her çizim 48x48 alandadır.
 FIGURES: dict[str, str] = {
@@ -110,6 +111,56 @@ FIGURES: dict[str, str] = {
  stroke-linecap="round"/>
 <path d="M8 26h32l-3 14q-13 6-26 0z" fill="#3E634D"/>
 <path d="M9 31h30" stroke="#DCE8DF" stroke-width="2.500"/>""",
+    "apple": """
+<path d="M24 15c11-6 19 2 18 13S33 44 28 43q-4-1.500-8 0C15 44 7 39 6 28S13 9 24 15z"
+ fill="#C8402F"/>
+<path d="M12 25q1-5 6-6" fill="none" stroke="#E98A7D" stroke-width="3" stroke-linecap="round"/>
+<path d="M24 15q-1-6 2-10" fill="none" stroke="#854F0B" stroke-width="3" stroke-linecap="round"/>
+<path d="M27 9q5-6 11-3-3 7-11 3z" fill="#5C9444"/>""",
+    "orange": """
+<circle cx="24" cy="27" r="17" fill="#EE9336"/>
+<path d="M13 24q2-7 9-8" fill="none" stroke="#F8C486" stroke-width="3" stroke-linecap="round"/>
+<path d="M24 11q4-7 12-6-2 8-12 6z" fill="#5C9444"/>
+<circle cx="24" cy="12" r="2" fill="#417031"/>""",
+    "banana": """
+<path d="M9 10q3 22 28 22l6-3q1 4-3 7-15 9-27-3T6 11z" fill="#F2C94C"/>
+<path d="M9 10q3 22 28 22" fill="none" stroke="#D9A92E" stroke-width="2"/>
+<path d="M5 6h5v6H5z" fill="#854F0B"/>""",
+    "carrot": """
+<path d="M14 15q9-6 17 3Q24 36 7 43 6 24 14 15z" fill="#EE8434"/>
+<path d="M13 25l6 3M19 19l6 4M11 33l5 2" stroke="#C9631C" stroke-width="2" stroke-linecap="round"/>
+<path d="M28 16q-1-8 4-12M29 17q4-7 11-8M30 19q6-3 12 0" fill="none" stroke="#5C9444"
+ stroke-width="3.500" stroke-linecap="round"/>""",
+    "eggplant": """
+<path d="M31 14q9 8 3 19T14 43 7 27q4-6 11-7t13-6z" fill="#5B3A6B"/>
+<path d="M13 29q3-5 9-6" fill="none" stroke="#8E6BA0" stroke-width="3" stroke-linecap="round"/>
+<path d="M24 14q4-6 12-5 2 8-2 12-3-5-10-7z" fill="#5C9444"/>
+<path d="M35 10l6-6" stroke="#417031" stroke-width="4" stroke-linecap="round"/>""",
+    "mushroom": """
+<path d="M18 26h12l2 15q-8 4-16 0z" fill="#F0E2C8"/>
+<path d="M5 27Q5 8 24 8t19 19q-19 6-38 0z" fill="#B98A5E"/>
+<circle cx="17" cy="18" r="3" fill="#E3CDA4"/>
+<circle cx="29" cy="15" r="2.500" fill="#E3CDA4"/>
+<circle cx="34" cy="23" r="2" fill="#E3CDA4"/>""",
+    "bottle": """
+<rect x="20" y="3" width="8" height="6" rx="1.500" fill="#3E634D"/>
+<path d="M20 10h8v6q6 4 6 11v12q0 4-4 4H18q-4 0-4-4V27q0-7 6-11z" fill="#CFE0D5"/>
+<path d="M14 25h20v14q0 4-4 4H18q-4 0-4-4z" fill="#D9B441"/>
+<path d="M24 28q5 6 0 9-5-3 0-9z" fill="#FFFDF9"/>""",
+    "cup": """
+<path d="M17 12q-3-4 0-8M25 12q-3-4 0-8" fill="none" stroke="#C9C0AE" stroke-width="2.500"
+ stroke-linecap="round"/>
+<path d="M34 21h4q5 0 5 5.500T36 32h-3" fill="none" stroke="#C46D3B" stroke-width="3.500"/>
+<path d="M7 17h28v12q0 9-9 9H16q-9 0-9-9z" fill="#C46D3B"/>
+<ellipse cx="21" cy="18" rx="12" ry="3" fill="#5E3A1E"/>
+<rect x="5" y="40" width="32" height="4" rx="2" fill="#9DB5A5"/>""",
+    "nuts": """
+<path d="M17 11q12 0 13 14T17 42Q4 39 4 25t13-14z" fill="#C98A4B"/>
+<path d="M17 12v29M10 18q4 4 0 9 4 4 1 9M24 18q-4 4 0 9-4 4-1 9" fill="none" stroke="#96602C"
+ stroke-width="2" stroke-linecap="round"/>
+<path d="M35 20q9 4 8 13-1 8-8 9-8-1-8-9 0-9 8-13z" fill="#E3B872"/>
+<path d="M28 30q7-5 14 0" fill="none" stroke="#B87A3D" stroke-width="2.500"
+ stroke-linecap="round"/>""",
     "jar": """
 <rect x="13" y="5" width="22" height="8" rx="2" fill="#C46D3B"/>
 <path d="M12 15h24q4 3 4 8v14q0 6-6 6H14q-6 0-6-6V23q0-5 4-8z" fill="#CFE0D5"/>
@@ -221,6 +272,30 @@ _TOKEN_FIGURES: dict[str, str] = {
 }
 
 
+# Tarif malzemesi olmayan ürünler adındaki kelimeye göre çizilir
+_WORD_FIGURES: dict[str, str] = {
+    word: figure
+    for figure, words in {
+        "apple": "elma armut nar ayva",
+        "orange": "portakal mandalina greyfurt seftali kayisi",
+        "banana": "muz",
+        "carrot": "havuc",
+        "eggplant": "patlican",
+        "mushroom": "mantar",
+        "greens": "ispanak marul brokoli karnabahar pirasa kabak kivi avokado fasulye lahana",
+        "meat": "kusbasi kofte koftesi sucuk salam sosis pastirma",
+        "chicken": "hindi",
+        "fish": "balik baligi",
+        "milk": "ayran kefir",
+        "bottle": "yagi zeytinyagi sirke sirkesi sosu eksisi suyu",
+        "cup": "cay kahve kahvesi",
+        "nuts": "ceviz findik fistigi fistik badem kaju",
+        "sack": "seker tuz yulaf barbunya galeta irmik",
+    }.items()
+    for word in words.split()
+}
+
+
 def figure_for_token(token: str) -> str:
     return _TOKEN_FIGURES.get(token, "jar")
 
@@ -228,7 +303,12 @@ def figure_for_token(token: str) -> str:
 def figure_for_product(product_name: str) -> str:
     """Ürünün türüne uygun çizimin adı; tanınmayan ürünlerde kavanoz."""
     tokens = sorted(tokens_for_product(product_name))
-    return figure_for_token(tokens[0]) if tokens else "jar"
+    if tokens:
+        return figure_for_token(tokens[0])
+    words = re.findall(r"[a-z0-9]+", fold_tr(product_name))
+    if {"receli", "recel", "ezmesi"} & set(words) and "yulaf" not in words:
+        return "jar"
+    return next((_WORD_FIGURES[word] for word in words if word in _WORD_FIGURES), "jar")
 
 
 def svg_document(body: str, width: int, height: int) -> bytes:
